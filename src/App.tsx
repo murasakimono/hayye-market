@@ -36,7 +36,7 @@ import {
   X,
   Zap,
 } from 'lucide-react';
-import { api } from './api';
+import { api, isTauri } from './api';
 import { extractAmbientColor } from './colorExtract';
 import { CommandPalette, PaletteIcons } from './components/CommandPalette';
 import { OdometerPrice } from './components/OdometerPrice';
@@ -55,9 +55,11 @@ import {
   type DiscoverItem,
   type EventItem,
   type FolderItem,
+  type HealthStatus,
   type MarketRates,
   type ProductDetail,
   type SearchCandidate,
+  type SniperWatch,
   type UsedAiAnalysis,
   fmtTry,
   fmtUsd,
@@ -173,6 +175,12 @@ export default function App() {
   const [searching, setSearching] = useState(false);
   const [candidates, setCandidates] = useState<SearchCandidate[]>([]);
   const [showCandidates, setShowCandidates] = useState(false);
+  const [pickingUrl, setPickingUrl] = useState<string | null>(null);
+  const [health, setHealth] = useState<HealthStatus | null>(null);
+  const [sniperWatches, setSniperWatches] = useState<SniperWatch[]>([]);
+  const [sniperQuery, setSniperQuery] = useState('');
+  const [sniperPlatform, setSniperPlatform] = useState('Sahibinden');
+  const [sniperMaxPrice, setSniperMaxPrice] = useState('');
   const searchRef = useRef<HTMLInputElement>(null);
 
   // Modals & tools
@@ -227,6 +235,8 @@ export default function App() {
         sound.enabled = st.sound_enabled;
       }
       api.getDiscoverArchive().then(setArchiveDeals).catch(() => {});
+      api.getHealthStatus().then(setHealth).catch(() => {});
+      api.getSniperWatches().then(setSniperWatches).catch(() => {});
     } catch {
       applyThemeToDom(activeTheme);
     }
@@ -236,9 +246,9 @@ export default function App() {
     api.getMarketRates().then(setRates).catch(() => {});
     loadAll();
     const timer = setInterval(loadAll, 20000);
-    // Live SSE real-time sync (instant update when İlayda votes/adds from iPhone)
+    // Live SSE real-time sync (Tauri desktop local bridge)
     let es: EventSource | null = null;
-    try {
+    if (isTauri()) try {
       es = new EventSource('http://127.0.0.1:47821/api/events');
       es.onmessage = (ev) => {
         const msg = String(ev.data || '');
@@ -639,6 +649,8 @@ export default function App() {
   };
 
   const handlePickCandidate = async (c: SearchCandidate) => {
+    if (pickingUrl) return;
+    setPickingUrl(c.url);
     try {
       const pid = await api.trackFromCandidate(activeFolder ?? 1, c);
       setShowCandidates(false);
@@ -648,6 +660,8 @@ export default function App() {
       notify(`Takibe alındı: ${c.title.slice(0, 42)}`);
     } catch (err) {
       notify(String(err));
+    } finally {
+      setPickingUrl(null);
     }
   };
 
@@ -817,6 +831,22 @@ export default function App() {
                 </span>
                 <span>$ {rates.usd_try.toFixed(2)}</span>
                 <span>Au {Math.round(rates.gold_gram_try)}₺</span>
+                {health && (
+                  <>
+                    <span
+                      title={health.pc_online ? 'PC Ev-IP Kazıyıcı Çevrimiçi' : 'PC Motoru Çevrimdışı'}
+                      style={{ color: health.pc_online ? 'var(--accent)' : 'var(--muted)' }}
+                    >
+                      PC {health.pc_online ? '✓' : '○'}
+                    </span>
+                    <span
+                      title={health.brave_online ? 'Brave Aktif Kazıyıcı Çevrimiçi' : 'Brave Eklentisi Çevrimdışı'}
+                      style={{ color: health.brave_online ? 'var(--accent)' : 'var(--muted)' }}
+                    >
+                      Brave {health.brave_online ? '✓' : '○'}
+                    </span>
+                  </>
+                )}
               </div>
             </div>
           </div>
@@ -851,6 +881,7 @@ export default function App() {
             <AnimatePresence>
               {showCandidates && (
                 <motion.div
+                  onMouseDown={(e) => e.stopPropagation()}
                   initial={{ opacity: 0, y: -8, scale: 0.98 }}
                   animate={{ opacity: 1, y: 0, scale: 1 }}
                   exit={{ opacity: 0, y: -6, scale: 0.98 }}
@@ -894,10 +925,11 @@ export default function App() {
                   ) : (
                     <div>
                       {candidates.map((c, idx) => (
-                        <div
+                        <button
                           key={idx}
+                          type="button"
                           onClick={() => handlePickCandidate(c)}
-                          className="px-5 py-3.5 flex items-center gap-4 cursor-pointer transition"
+                          className="w-full text-left px-5 py-3.5 flex items-center gap-4 cursor-pointer transition hover:bg-white/5"
                           style={{ borderBottom: '1px solid var(--border)' }}
                         >
                           {c.image_url ? (
@@ -916,7 +948,13 @@ export default function App() {
                           <div className="font-mono-num text-sm font-semibold shrink-0" style={{ color: 'var(--accent)' }}>
                             {fmtPrice(c.price_try)}
                           </div>
-                        </div>
+                          <span
+                            className="px-2.5 py-1 rounded-full text-[11px] font-semibold shrink-0"
+                            style={{ background: 'color-mix(in srgb, var(--accent) 16%, transparent)', color: 'var(--accent)' }}
+                          >
+                            {pickingUrl === c.url ? 'Ekleniyor...' : '+ Takip Et'}
+                          </span>
+                        </button>
                       ))}
                     </div>
                   )}
@@ -1013,34 +1051,38 @@ export default function App() {
               {currency === 'GOLD' ? 'ALTIN' : currency}
             </button>
 
-            {/* Integrated Theme-Matched Window Controls */}
-            <div className="w-px h-5 mx-1" style={{ background: 'var(--border-strong)' }} />
-            <div className="flex items-center gap-1">
-              <button
-                onClick={() => api.windowMinimize().catch(() => {})}
-                title="Küçült"
-                className="w-8 h-8 rounded-full flex items-center justify-center cursor-pointer transition hover:opacity-100 opacity-75"
-                style={{ background: 'var(--surface-2)', border: '1px solid var(--border)', color: 'var(--ink)' }}
-              >
-                <Minus className="w-3.5 h-3.5" />
-              </button>
-              <button
-                onClick={() => api.windowToggleMaximize().catch(() => {})}
-                title="Büyüt / Geri Yükle"
-                className="w-8 h-8 rounded-full flex items-center justify-center cursor-pointer transition hover:opacity-100 opacity-75"
-                style={{ background: 'var(--surface-2)', border: '1px solid var(--border)', color: 'var(--ink)' }}
-              >
-                <Square className="w-3 h-3" />
-              </button>
-              <button
-                onClick={() => api.windowClose().catch(() => {})}
-                title="Kapat"
-                className="w-8 h-8 rounded-full flex items-center justify-center cursor-pointer transition hover:bg-rose-500/85 hover:text-white hover:border-rose-400/60 opacity-85 hover:opacity-100"
-                style={{ background: 'var(--surface-2)', border: '1px solid var(--border)', color: 'var(--ink)' }}
-              >
-                <X className="w-3.5 h-3.5" />
-              </button>
-            </div>
+            {/* Integrated Theme-Matched Window Controls (Desktop Only) */}
+            {isTauri() && (
+              <>
+                <div className="w-px h-5 mx-1" style={{ background: 'var(--border-strong)' }} />
+                <div className="flex items-center gap-1">
+                  <button
+                    onClick={() => api.windowMinimize().catch(() => {})}
+                    title="Küçült"
+                    className="w-8 h-8 rounded-full flex items-center justify-center cursor-pointer transition hover:opacity-100 opacity-75"
+                    style={{ background: 'var(--surface-2)', border: '1px solid var(--border)', color: 'var(--ink)' }}
+                  >
+                    <Minus className="w-3.5 h-3.5" />
+                  </button>
+                  <button
+                    onClick={() => api.windowToggleMaximize().catch(() => {})}
+                    title="Büyüt / Geri Yükle"
+                    className="w-8 h-8 rounded-full flex items-center justify-center cursor-pointer transition hover:opacity-100 opacity-75"
+                    style={{ background: 'var(--surface-2)', border: '1px solid var(--border)', color: 'var(--ink)' }}
+                  >
+                    <Square className="w-3 h-3" />
+                  </button>
+                  <button
+                    onClick={() => api.windowClose().catch(() => {})}
+                    title="Kapat"
+                    className="w-8 h-8 rounded-full flex items-center justify-center cursor-pointer transition hover:bg-rose-500/85 hover:text-white hover:border-rose-400/60 opacity-85 hover:opacity-100"
+                    style={{ background: 'var(--surface-2)', border: '1px solid var(--border)', color: 'var(--ink)' }}
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              </>
+            )}
           </div>
         </div>
       </header>
@@ -1075,7 +1117,7 @@ export default function App() {
                   basketTotals.diff > 0 ? ` • 2. El Karma ile ${fmtPrice(basketTotals.diff)} tasarruf` : ''
                 }`}
               {activeTab === 'radar' &&
-                'Gerçek dip yapanlar, stoğa dönen bedenler, ucuz 2. el fırsatları ve 14 gün iade düşüşleri.'}
+                'Gerçek dip yapanlar, stoğa dönen bedenler ve 2. El Sniper (Sahibinden / Dolap / Letgo) kelepir ilan radarı.'}
               {activeTab === 'shared' &&
                 'İkiniz de telefondan/PC’den tek dokunuşla Al / Bekle / Pas oyu verin; bütçe çubuğu canlı güncellenir.'}
               {activeTab === 'moodboard' &&
@@ -1086,6 +1128,99 @@ export default function App() {
                 'Aldığın ürün 14 gün içinde ucuzlarsa anında iade + yeniden alım kârını hesaplar.'}
             </p>
           </div>
+
+          {activeTab === 'radar' && (
+            <div className="w-full mt-2 p-4 rounded-2xl glass-card space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="text-xs font-semibold flex items-center gap-2">
+                  <Zap className="w-3.5 h-3.5" style={{ color: 'var(--accent)' }} />
+                  2. El Sniper Radarı (Brave Arka Plan Avcısı)
+                </div>
+                <form
+                  onSubmit={async (e) => {
+                    e.preventDefault();
+                    if (sniperQuery.trim().length < 2) return;
+                    try {
+                      await api.createSniperWatch(
+                        sniperQuery.trim(),
+                        sniperPlatform,
+                        sniperMaxPrice.trim() ? Number(sniperMaxPrice) : null
+                      );
+                      setSniperQuery('');
+                      setSniperMaxPrice('');
+                      const list = await api.getSniperWatches();
+                      setSniperWatches(list);
+                      notify('2. El Sniper nöbeti başlatıldı (Brave arka planda tarayacak).');
+                    } catch (err) {
+                      notify(String(err));
+                    }
+                  }}
+                  className="flex flex-wrap items-center gap-2"
+                >
+                  <input
+                    value={sniperQuery}
+                    onChange={(e) => setSniperQuery(e.target.value)}
+                    placeholder="Örn. MacBook Air M4, Ninja Blender..."
+                    className="px-3 py-1.5 rounded-full text-xs focus:outline-none w-52"
+                    style={{ background: 'var(--surface-2)', border: '1px solid var(--border)', color: 'var(--ink)' }}
+                  />
+                  <select
+                    value={sniperPlatform}
+                    onChange={(e) => setSniperPlatform(e.target.value)}
+                    className="px-3 py-1.5 rounded-full text-xs focus:outline-none"
+                    style={{ background: 'var(--surface-2)', border: '1px solid var(--border)', color: 'var(--ink)' }}
+                  >
+                    <option value="Sahibinden">Sahibinden</option>
+                    <option value="Dolap">Dolap</option>
+                    <option value="Letgo">Letgo</option>
+                  </select>
+                  <input
+                    value={sniperMaxPrice}
+                    onChange={(e) => setSniperMaxPrice(e.target.value)}
+                    placeholder="Max ₺"
+                    type="number"
+                    className="px-3 py-1.5 rounded-full text-xs font-mono-num focus:outline-none w-24"
+                    style={{ background: 'var(--surface-2)', border: '1px solid var(--border)', color: 'var(--ink)' }}
+                  />
+                  <button
+                    type="submit"
+                    className="px-3.5 py-1.5 rounded-full text-xs font-semibold cursor-pointer"
+                    style={{ background: 'var(--accent)', color: 'var(--accent-ink)' }}
+                  >
+                    + Nöbet Kur
+                  </button>
+                </form>
+              </div>
+              {sniperWatches.length > 0 && (
+                <div className="flex flex-wrap gap-2">
+                  {sniperWatches.map((w) => (
+                    <div
+                      key={w.id}
+                      className="px-3 py-1.5 rounded-full text-xs flex items-center gap-2"
+                      style={{ background: 'var(--surface-2)', border: '1px solid var(--border)' }}
+                    >
+                      <span className="font-medium">{w.query}</span>
+                      <span className="text-[10px]" style={{ color: 'var(--muted)' }}>
+                        {w.platform}
+                        {w.max_price_try ? ` • ≤ ${fmtTry(w.max_price_try)}` : ''}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          await api.deleteSniperWatch(w.id);
+                          setSniperWatches((prev) => prev.filter((x) => x.id !== w.id));
+                        }}
+                        className="opacity-60 hover:opacity-100 cursor-pointer"
+                        title="Nöbeti Sil"
+                      >
+                        <X className="w-3 h-3" />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
 
           {(activeTab === 'gallery' || activeTab === 'shared') && (
             <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar py-1">
@@ -1853,6 +1988,20 @@ export default function App() {
                           İKİMİZ DE AL ✓
                         </span>
                       )}
+                      {p.last_scrape_status && p.last_scrape_status !== 'ok' && (
+                        <span className="px-2 py-0.5 rounded-full text-[10px] font-medium bg-amber-500/30 text-amber-200 border border-amber-400/40 backdrop-blur-md">
+                          {p.last_scrape_status === 'waiting_brave'
+                            ? 'Brave kuyruğunda...'
+                            : p.last_scrape_status === 'waiting_pc'
+                            ? 'PC taranıyor...'
+                            : p.last_scrape_status}
+                        </span>
+                      )}
+                      {p.model_code && (
+                        <span className="px-2 py-0.5 rounded-full text-[10px] font-mono-num bg-black/55 text-white/80 border border-white/15 backdrop-blur-md">
+                          {p.model_code}
+                        </span>
+                      )}
                     </div>
 
                     <span className="absolute top-3 right-3 px-2.5 py-1 rounded-full text-[10px] bg-black/50 backdrop-blur-md text-white/90 border border-white/15">
@@ -2306,6 +2455,41 @@ export default function App() {
 
                   {modalTab === 'overview' && (
                     <div className="space-y-4">
+                  {/* Şimdi Al mı, Bekle mi? Gerçek Efektif Fiyat Motoru */}
+                  {selected.best_new_try > 0 && (() => {
+                    const price = selected.best_new_try;
+                    const usdVal = rates.usd_try > 0 ? price / rates.usd_try : 0;
+                    const goldGr = rates.gold_gram_try > 0 ? price / rates.gold_gram_try : 0;
+                    // Peşin fiyatına 6 taksit: aylık %3.2 enflasyonla bugünkü net efektif değer (~%10.5 avantaj)
+                    const effective6m = Math.round(price * 0.895);
+                    const isDipNow = selected.discount_verdict.status === 'GENUINE_DIP' || selected.discount_verdict.status === 'GENUINE_DROP';
+                    const isFakeNow = selected.discount_verdict.status === 'INFLATED_FAKE';
+                    const verdictLabel = isDipNow ? 'ŞİMDİ AL ✓' : isFakeNow ? 'PAHALI — BEKLE' : 'NORMAL — TAKİPTE KAL';
+                    const verdictColor = isDipNow ? '#10B981' : isFakeNow ? '#F43F5E' : '#F59E0B';
+                    return (
+                      <div className="p-4 rounded-2xl flex flex-wrap items-center justify-between gap-3" style={{ background: 'color-mix(in srgb, var(--accent) 8%, var(--surface-2))', border: '1px solid var(--border)' }}>
+                        <div>
+                          <div className="flex items-center gap-2">
+                            <span className="text-[11px] font-bold px-2.5 py-0.5 rounded-full" style={{ background: `${verdictColor}25`, color: verdictColor }}>
+                              {verdictLabel}
+                            </span>
+                            {selected.model_code && (
+                              <span className="text-[11px] font-mono-num" style={{ color: 'var(--muted)' }}>
+                                Model: {selected.model_code}
+                              </span>
+                            )}
+                          </div>
+                          <div className="text-xs mt-1.5 font-mono-num" style={{ color: 'var(--ink)' }}>
+                            {fmtUsd(usdVal)} • {goldGr.toFixed(2)} gr Altın • 6 Taksit Efektif: <strong>{fmtTry(effective6m)}</strong>
+                          </div>
+                        </div>
+                        <div className="text-[11px]" style={{ color: 'var(--muted)' }}>
+                          {selected.last_scrape_source ? `Kaynak: ${selected.last_scrape_source}` : 'Canlı D1'}
+                        </div>
+                      </div>
+                    );
+                  })()}
+
                   <div className="p-5 rounded-2xl flex flex-wrap items-center justify-between gap-4" style={{ background: 'var(--surface-2)', border: '1px solid var(--border)' }}>
                     <div>
                       <div className="text-[11px] uppercase tracking-wider" style={{ color: 'var(--muted)' }}>

@@ -1,3 +1,313 @@
+// Hayye Market v5.0.0 — Brave Aktif Arka Plan Kazıyıcı (Katman 3: Gerçek Tarayıcı Oturumu)
+// WAF'lı devler (Trendyol, Hepsiburada, Sahibinden, Zara, Sephora, Dolap, Passo) ve rastgele butikler için
+// Cloudflare D1 iş kuyruğunu yoklar, pasif sekmede gerçek DOM'dan fiyat/fotoğraf/beden okuyup kapatır.
+
+const CLOUD_API = "https://hayye-market.kami-metehan.workers.dev";
+let busy = false;
+let lastHeartbeat = 0;
+
 chrome.sidePanel
   .setPanelBehavior({ openPanelOnActionClick: true })
   .catch(() => {});
+
+chrome.alarms.create("hayye-poll", { periodInMinutes: 1 });
+chrome.alarms.onAlarm.addListener((alarm) => {
+  if (alarm.name === "hayye-poll") {
+    tick();
+  }
+});
+
+// Aktifken her 6 saniyede bir kuyruğu kontrol et (hızlı mobil yanıt)
+setInterval(() => {
+  tick();
+}, 6000);
+
+tick();
+
+async function sendHeartbeat() {
+  const now = Date.now();
+  if (now - lastHeartbeat < 25000) return;
+  lastHeartbeat = now;
+  try {
+    await fetch(`${CLOUD_API}/api/heartbeat`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ worker_id: "brave", meta: { version: "5.0.0" } }),
+    });
+  } catch {}
+}
+
+async function tick() {
+  await sendHeartbeat();
+  if (busy) return;
+  busy = true;
+  try {
+    const resp = await fetch(`${CLOUD_API}/api/jobs/next?worker=brave`);
+    if (!resp.ok) return;
+    const data = await resp.json();
+    const job = data?.job;
+    if (!job) return;
+    await runJob(job);
+  } catch {
+  } finally {
+    busy = false;
+  }
+}
+
+function buildSniperUrl(query, platform) {
+  const q = encodeURIComponent(query);
+  const p = String(platform || "Sahibinden").toLowerCase();
+  if (p.includes("dolap")) return `https://dolap.com/ara?q=${q}`;
+  if (p.includes("letgo")) return `https://www.letgo.com/arama?q=${q}`;
+  return `https://www.sahibinden.com/kelime-ile-arama?query_text=${q}&sorting=price_asc`;
+}
+
+function waitTabComplete(tabId, timeoutMs = 15000) {
+  return new Promise((resolve) => {
+    let done = false;
+    const finish = () => {
+      if (done) return;
+      done = true;
+      chrome.tabs.onUpdated.removeListener(listener);
+      resolve();
+    };
+    const listener = (id, info) => {
+      if (id === tabId && info.status === "complete") finish();
+    };
+    chrome.tabs.onUpdated.addListener(listener);
+    setTimeout(finish, timeoutMs);
+  });
+}
+
+async function runJob(job) {
+  const payload = job.payload || {};
+  const targetUrl =
+    job.kind === "sniper_scan"
+      ? buildSniperUrl(payload.query || "", payload.platform)
+      : payload.url;
+
+  if (!targetUrl || !targetUrl.startsWith("http")) {
+    await completeJob(job.id, { ok: false, error: "Geçersiz URL" });
+    return;
+  }
+
+  let tabId = null;
+  try {
+    const tab = await chrome.tabs.create({ url: targetUrl, active: false });
+    tabId = tab.id;
+    await waitTabComplete(tabId, 16000);
+    // SPA/React hydration için kısa bekleme
+    await new Promise((r) => setTimeout(r, 2400));
+
+    const [{ result }] = await chrome.scripting.executeScript({
+      target: { tabId },
+      func: job.kind === "sniper_scan" ? extractSniperListings : extractUniversalProduct,
+      args: [targetUrl],
+    });
+
+    if (result?.captcha) {
+      await completeJob(job.id, {
+        ok: false,
+        error: "Doğrulama gerekiyor — Brave'de 1 kez aç",
+      });
+    } else if (result?.ok) {
+      await completeJob(job.id, { ok: true, result });
+    } else {
+      await completeJob(job.id, {
+        ok: false,
+        error: result?.error || "DOM'dan fiyat okunamadı",
+      });
+    }
+  } catch (e) {
+    await completeJob(job.id, { ok: false, error: String(e?.message || e) });
+  } finally {
+    if (tabId !== null) {
+      chrome.tabs.remove(tabId).catch(() => {});
+    }
+  }
+}
+
+async function completeJob(jobId, body) {
+  try {
+    await fetch(`${CLOUD_API}/api/jobs/${jobId}/complete`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+  } catch {}
+}
+
+// Sayfa içinde çalışan Evrensel Ürün + Rastgele Butik Akıllı DOM Çıkarıcı
+function extractUniversalProduct(pageUrl) {
+  const textTop = (document.body?.innerText || "").slice(0, 1500);
+  if (/robot olmadığınızı|olağan dışı trafik|just a moment|verify you are human|hcaptcha|turnstile/i.test(textTop) && document.body.innerText.length < 2500) {
+    return { ok: false, captcha: true };
+  }
+
+  const parsePrice = (raw) => {
+    if (!raw) return 0;
+    const m = String(raw).replace(/\s+/g, " ").match(/([0-9]{1,3}(?:\.[0-9]{3})+|[0-9]{2,7})(?:,([0-9]{1,2}))?/);
+    if (!m) return 0;
+    const val = parseFloat(`${m[1].replace(/\./g, "")}.${m[2] || "00"}`);
+    return Number.isFinite(val) && val >= 5 && val <= 50000000 ? val : 0;
+  };
+
+  const host = location.hostname.replace(/^www\./, "");
+  let title =
+    document.querySelector('meta[property="og:title"]')?.getAttribute("content")?.trim() ||
+    document.querySelector("h1")?.innerText?.trim() ||
+    document.title.trim();
+
+  let imageUrl =
+    document.querySelector('meta[property="og:image"]')?.getAttribute("content")?.trim() || "";
+
+  let priceTry = 0;
+
+  // 1. Site-özel yüksek doğruluklu seçiciler
+  const siteSelectors = [
+    ".prc-dsc", ".prc-slg", ".product-price-container .discounted", // Trendyol
+    '[data-test-id="price-current-price"]', "#offering-price", // Hepsiburada
+    ".classifiedInfo h3", // Sahibinden
+    ".money-amount__main", ".price-current__amount", // Zara / Inditex
+    ".product-price", ".price-sales", // Sephora / Gratis
+    ".a-price .a-offscreen", // Amazon
+    ".product-list__price", ".pt_v9", ".pt_v8", // Vatan / Akakçe
+  ];
+  for (const sel of siteSelectors) {
+    const el = document.querySelector(sel);
+    if (el) {
+      const p = parsePrice(el.textContent || "");
+      if (p > 0) {
+        priceTry = p;
+        break;
+      }
+    }
+  }
+
+  // 2. JSON-LD
+  if (!priceTry) {
+    for (const sc of document.querySelectorAll('script[type="application/ld+json"]')) {
+      try {
+        const parsed = JSON.parse(sc.textContent || "");
+        const items = Array.isArray(parsed) ? parsed : parsed["@graph"] || [parsed];
+        for (const it of items) {
+          if (String(it?.["@type"] || "").includes("Product")) {
+            if (!title && it.name) title = String(it.name).trim();
+            if (!imageUrl && it.image) {
+              imageUrl = Array.isArray(it.image) ? String(it.image[0] || "") : String(it.image?.url || it.image || "");
+            }
+            const offers = Array.isArray(it.offers) ? it.offers : it.offers ? [it.offers] : [];
+            for (const o of offers) {
+              const p = Number(String(o?.price || o?.lowPrice || "").replace(",", "."));
+              if (p > 0 && (!priceTry || p < priceTry)) priceTry = p;
+            }
+          }
+        }
+      } catch {}
+    }
+  }
+
+  // 3. Rastgele Butik Akıllı DOM Fiyat Bulucu (üstü çizili eski fiyatları eler, Sepete Ekle'ye yakın büyük ₺ fiyatını seçer)
+  if (!priceTry) {
+    const buyBtn = Array.from(document.querySelectorAll("button, a")).find((el) =>
+      /sepete ekle|hemen al|satın al|add to cart|add to bag/i.test(el.innerText || "")
+    );
+    const buyRect = buyBtn ? buyBtn.getBoundingClientRect() : null;
+    const candidates = [];
+    const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_ELEMENT);
+    let node;
+    let count = 0;
+    while ((node = walker.nextNode()) && count < 2500) {
+      count++;
+      if (node.children.length > 2) continue;
+      const txt = (node.innerText || "").trim();
+      if (!txt || txt.length > 35 || !/(₺|\bTL\b)/i.test(txt)) continue;
+      if (/taksit|ay\s*x|kargo|kupon|puan|indirim kodu/i.test(txt)) continue;
+      const st = getComputedStyle(node);
+      if (st.display === "none" || st.visibility === "hidden" || st.textDecorationLine.includes("line-through")) continue;
+      const rect = node.getBoundingClientRect();
+      if (rect.width === 0 || rect.height === 0 || rect.top > 1800) continue;
+      const p = parsePrice(txt);
+      if (!p) continue;
+      const fontSize = parseFloat(st.fontSize) || 14;
+      let score = fontSize * 2;
+      if (buyRect) {
+        const dist = Math.hypot(rect.left - buyRect.left, rect.top - buyRect.top);
+        score += Math.max(0, 400 - dist) * 0.15;
+      }
+      candidates.push({ price: p, score });
+    }
+    candidates.sort((a, b) => b.score - a.score);
+    if (candidates.length > 0) priceTry = candidates[0].price;
+  }
+
+  // 4. Ana ürün fotoğrafı fallback (en büyük görünür üst görsel)
+  if (!imageUrl) {
+    const imgs = Array.from(document.querySelectorAll("img"))
+      .map((img) => {
+        const r = img.getBoundingClientRect();
+        return { src: img.currentSrc || img.src, area: r.width * r.height, top: r.top };
+      })
+      .filter((i) => i.src && i.src.startsWith("http") && i.area > 25000 && i.top < 1200)
+      .sort((a, b) => b.area - a.area);
+    if (imgs.length > 0) imageUrl = imgs[0].src;
+  }
+
+  // 5. Beden stokları (Zara, Trendyol, Shopify, ikas)
+  const sizes = [];
+  const sizeEls = document.querySelectorAll('[class*="size"] button, [class*="beden"] button, .sp-itm, .size-selector-list__item');
+  for (const el of Array.from(sizeEls).slice(0, 20)) {
+    const label = (el.innerText || "").trim().split("\n")[0].trim();
+    if (!label || label.length > 10) continue;
+    const disabled =
+      el.disabled ||
+      /disabled|out-of-stock|so|yok|tükendi/i.test(el.className || "") ||
+      el.getAttribute("aria-disabled") === "true";
+    if (!sizes.some((s) => s.size === label)) {
+      sizes.push({ size: label, in_stock: !disabled, variant_id: null, cart_url: null });
+    }
+  }
+
+  return {
+    ok: priceTry > 0 || Boolean(title),
+    title,
+    image_url: imageUrl,
+    price_try: priceTry,
+    store_name: host,
+    url: pageUrl,
+    sizes,
+    source: "brave_extension",
+  };
+}
+
+// 2. El Sniper Tarayıcı (Sahibinden / Dolap / Letgo)
+function extractSniperListings() {
+  const textTop = (document.body?.innerText || "").slice(0, 1500);
+  if (/robot olmadığınızı|olağan dışı trafik|just a moment|turnstile/i.test(textTop) && document.body.innerText.length < 2500) {
+    return { ok: false, captcha: true };
+  }
+  const parsePrice = (raw) => {
+    if (!raw) return 0;
+    const m = String(raw).match(/([0-9]{1,3}(?:\.[0-9]{3})+|[0-9]{2,7})/);
+    return m ? parseFloat(m[1].replace(/\./g, "")) : 0;
+  };
+  const listings = [];
+  const rows = document.querySelectorAll("tr.searchResultsItem, .product-card, [data-testid*='listing']");
+  for (const r of Array.from(rows).slice(0, 15)) {
+    const a = r.querySelector("a.classifiedTitle, a[href]");
+    const prEl = r.querySelector(".searchResultsPriceValue, [class*='price']");
+    const title = (a?.innerText || "").trim();
+    const price = parsePrice(prEl?.innerText || "");
+    let href = a?.getAttribute("href") || "";
+    if (href.startsWith("/")) href = location.origin + href;
+    if (title.length > 3 && price > 0) {
+      listings.push({
+        title,
+        price_try: price,
+        url: href,
+        platform: location.hostname.replace(/^www\./, ""),
+      });
+    }
+  }
+  return { ok: true, listings };
+}

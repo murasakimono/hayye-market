@@ -1,4 +1,5 @@
 mod bridge;
+mod cloud_worker;
 mod db;
 mod discover;
 mod events;
@@ -58,25 +59,14 @@ async fn track_from_candidate(
     source: String,
 ) -> Result<i64, String> {
     let rates = scraper_engine::fetch_market_rates().await;
-    let scraped = scraper_engine::scrape_product_url(&url).await.ok();
     let conn = db::open_db()?;
 
-    let final_title = scraped
-        .as_ref()
-        .map(|s| s.title.clone())
-        .filter(|t| t.len() > 4 && t != "Takip Edilen Ürün")
-        .unwrap_or(title);
-    let final_img = scraped
-        .as_ref()
-        .map(|s| s.image_url.clone())
-        .filter(|i| !i.is_empty())
-        .unwrap_or(image_url);
-
+    // Anında yerel SQLite'a yaz (UI bloklanmaz)
     let pid = db::upsert_product_with_offer(
         &conn,
         folder_id,
-        &final_title,
-        &final_img,
+        &title,
+        &image_url,
         &url,
         &store_name,
         &store_name,
@@ -85,25 +75,56 @@ async fn track_from_candidate(
         &source,
     )?;
 
-    if let Some(sc) = scraped {
-        if !sc.sizes.is_empty() || sc.quick_checkout_url.is_some() {
-            let _ = db::update_product_sizes(&conn, pid, &sc.sizes, sc.quick_checkout_url.as_deref());
-        }
-        let now = Utc::now().to_rfc3339();
-        for (st, seller, p, u) in sc.offers {
-            if p > 0.0 {
-                let _ = conn.execute(
-                    "DELETE FROM offers WHERE product_id = ?1 AND lower(store_name) = lower(?2)",
-                    params![pid, st],
-                );
-                let _ = conn.execute(
-                    "INSERT INTO offers (product_id, store_name, seller_name, price_try, shipping_try, in_stock, url, updated_at)
-                     VALUES (?1, ?2, ?3, ?4, 0, 1, ?5, ?6)",
-                    params![pid, st, seller, p, u, now],
-                );
+    // Arka planda bulut D1 senkronu + ek satıcı/beden kazıması
+    let bg_url = url.clone();
+    let bg_title = title.clone();
+    let bg_img = image_url.clone();
+    let bg_store = store_name.clone();
+    let bg_source = source.clone();
+    tauri::async_runtime::spawn(async move {
+        let client = reqwest::Client::builder()
+            .timeout(std::time::Duration::from_secs(8))
+            .build()
+            .unwrap_or_default();
+        let _ = client
+            .post("https://hayye-market.kami-metehan.workers.dev/api/sync/push")
+            .json(&serde_json::json!({
+                "products": [{
+                    "folder_id": folder_id,
+                    "title": bg_title,
+                    "image_url": bg_img,
+                    "primary_url": bg_url,
+                    "store_name": bg_store,
+                    "price_try": price_try,
+                    "source": bg_source,
+                }]
+            }))
+            .send()
+            .await;
+
+        if let Ok(sc) = scraper_engine::scrape_product_url(&bg_url).await {
+            if let Ok(conn2) = db::open_db() {
+                if !sc.sizes.is_empty() || sc.quick_checkout_url.is_some() {
+                    let _ = db::update_product_sizes(&conn2, pid, &sc.sizes, sc.quick_checkout_url.as_deref());
+                }
+                let now = Utc::now().to_rfc3339();
+                for (st, seller, p, u) in sc.offers {
+                    if p > 0.0 {
+                        let _ = conn2.execute(
+                            "DELETE FROM offers WHERE product_id = ?1 AND lower(store_name) = lower(?2)",
+                            params![pid, st],
+                        );
+                        let _ = conn2.execute(
+                            "INSERT INTO offers (product_id, store_name, seller_name, price_try, shipping_try, in_stock, url, updated_at)
+                             VALUES (?1, ?2, ?3, ?4, 0, 1, ?5, ?6)",
+                            params![pid, st, seller, p, u, now],
+                        );
+                    }
+                }
+                crate::events::emit("product_updated");
             }
         }
-    }
+    });
 
     Ok(pid)
 }
@@ -694,6 +715,7 @@ pub fn run() {
         .setup(|app| {
             let _ = db::open_db();
             bridge::spawn_bridge_server();
+            cloud_worker::spawn_cloud_worker();
             tunnel::auto_start_if_configured();
             scheduler::spawn_autonomous_scheduler();
 
@@ -720,6 +742,11 @@ pub fn run() {
                 .build(app)?;
 
             Ok(())
+        })
+        .on_window_event(|_window, event| {
+            if let tauri::WindowEvent::Destroyed = event {
+                tunnel::stop_tunnel();
+            }
         })
         .invoke_handler(tauri::generate_handler![
             get_market_rates,

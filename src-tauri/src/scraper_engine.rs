@@ -2,8 +2,8 @@ use crate::models::{MarketRates, SearchCandidate, SizeVariant, UnitPriceInfo};
 use chrono::Utc;
 use regex::Regex;
 use scraper::{Html, Selector};
-use std::sync::OnceLock;
-use std::time::Duration;
+use std::sync::{Mutex, OnceLock};
+use std::time::{Duration, Instant};
 
 fn client() -> &'static reqwest::Client {
     static C: OnceLock<reqwest::Client> = OnceLock::new();
@@ -61,6 +61,15 @@ pub fn detect_unit_price(title: &str, price_try: f64) -> Option<UnitPriceInfo> {
 }
 
 pub async fn fetch_market_rates() -> MarketRates {
+    static RATES_CACHE: OnceLock<Mutex<Option<(Instant, MarketRates)>>> = OnceLock::new();
+    let cache = RATES_CACHE.get_or_init(|| Mutex::new(None));
+    if let Ok(guard) = cache.lock() {
+        if let Some((ts, ref cached)) = *guard {
+            if ts.elapsed() < Duration::from_secs(600) {
+                return cached.clone();
+            }
+        }
+    }
     let mut usd = 35.2;
     let mut eur = 38.4;
     let mut xau_usd = 2680.0;
@@ -90,12 +99,16 @@ pub async fn fetch_market_rates() -> MarketRates {
         }
     }
     let gold_gram_try = (xau_usd / 31.1035) * usd;
-    MarketRates {
+    let res = MarketRates {
         usd_try: (usd * 100.0).round() / 100.0,
         eur_try: (eur * 100.0).round() / 100.0,
         gold_gram_try: gold_gram_try.round(),
         updated_at: Utc::now().to_rfc3339(),
+    };
+    if let Ok(mut guard) = cache.lock() {
+        *guard = Some((Instant::now(), res.clone()));
     }
+    res
 }
 
 pub async fn search_products_tr(query: &str) -> Vec<SearchCandidate> {

@@ -1,0 +1,17 @@
+name = "hayye-market"
+main = "worker/index.js"
+compatibility_date = "2026-01-01"
+compatibility_flags = ["nodejs_compat"]
+
+[assets]
+directory = "./dist"
+binding = "ASSETS"
+not_found_handling = "single-page-application"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "hayye-market-db"
+database_id = "73ba1d40-e496-4912-963c-48e7c4eeae51"
+
+# [triggers]
+# crons = ["*/30 * * * *"]

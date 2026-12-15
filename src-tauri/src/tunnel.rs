@@ -254,9 +254,8 @@ pub fn auto_start_if_configured() {
     if let Ok(conn) = crate::db::open_db() {
         let settings = crate::db::load_settings(&conn);
         let has_token = !settings.cloudflare_tunnel_token.trim().is_empty();
-        let has_worker = !settings.cloudflare_tunnel_url.trim().is_empty()
-            && !settings.cloudflare_worker_key.trim().is_empty();
-        if has_token || has_worker {
+        // Native Cloudflare Workers + D1 artık tünel gerektirmiyor; sadece Named Tunnel token varsa otomatik başlat.
+        if has_token {
             let _ = start_tunnel(settings);
         }
     }

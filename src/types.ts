@@ -138,6 +138,30 @@ export interface ProductDetail {
   batch_code: string;
   pao_months: number;
   foreign_eur_price: number | null;
+  last_scrape_status?: string;
+  last_scrape_at?: string;
+  last_scrape_source?: string;
+  model_code?: string;
+}
+
+export interface HealthStatus {
+  version: string;
+  pc_online: boolean;
+  pc_last_seen: string;
+  brave_online: boolean;
+  brave_last_seen: string;
+  pending_jobs: number;
+}
+
+export interface SniperWatch {
+  id: number;
+  query: string;
+  platform: string;
+  max_price_try: number | null;
+  min_discount_pct: number;
+  active: number;
+  last_checked: string;
+  created_at: string;
 }
 
 export interface SearchCandidate {

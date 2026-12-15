@@ -481,7 +481,19 @@ const MANIFEST_JSON: &str = r##"{
 pub fn spawn_bridge_server() {
     tauri::async_runtime::spawn(async move {
         let addr = format!("0.0.0.0:{}", BRIDGE_PORT);
-        let Ok(listener) = TcpListener::bind(&addr).await else {
+        let mut listener = None;
+        for _ in 0..8 {
+            match TcpListener::bind(&addr).await {
+                Ok(l) => {
+                    listener = Some(l);
+                    break;
+                }
+                Err(_) => {
+                    tokio::time::sleep(std::time::Duration::from_millis(600)).await;
+                }
+            }
+        }
+        let Some(listener) = listener else {
             return;
         };
 

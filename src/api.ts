@@ -6,93 +6,308 @@ import type {
   DiscoverItem,
   EventItem,
   FolderItem,
+  HealthStatus,
   MarketRates,
   MobileAccessInfo,
   ProductDetail,
   SearchCandidate,
   SiteSessionInfo,
+  SniperWatch,
   TunnelStatus,
   UsedAiAnalysis,
   VaultMetaUpdate,
 } from './types';
 
+export const isTauri = (): boolean =>
+  typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
+
+const CLOUD_URL = 'https://hayye-market.kami-metehan.workers.dev';
+// Tek Doğruluk Kaynağı (Single Source of Truth): PC de Web/iPhone da doğrudan Cloudflare D1 ile konuşur!
+const API_BASE = isTauri() ? CLOUD_URL : '';
+
+async function httpJson<T>(path: string, init?: RequestInit): Promise<T> {
+  const res = await fetch(`${API_BASE}${path}`, {
+    ...init,
+    headers: {
+      'Content-Type': 'application/json',
+      ...(init?.headers || {}),
+    },
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    throw new Error((data as { error?: string })?.error || `HTTP ${res.status}`);
+  }
+  return data as T;
+}
+
+const CLOUD_TUNNEL_STATUS: TunnelStatus = {
+  state: 'on',
+  mode: 'cloudflare-d1',
+  active_url: CLOUD_URL,
+  public_url: CLOUD_URL,
+  stable_url: CLOUD_URL,
+  published: true,
+  error: '',
+  cloudflared_path: '',
+};
+
 export const api = {
-  getMarketRates: () => invoke<MarketRates>('get_market_rates'),
-  getFolders: () => invoke<FolderItem[]>('get_folders'),
-  createFolder: (name: string) => invoke<number>('create_folder', { name }),
-  getProducts: () => invoke<ProductDetail[]>('get_products'),
-  searchLiveTr: (query: string) => invoke<SearchCandidate[]>('search_live_tr', { query }),
-  trackFromCandidate: (
-    folderId: number,
-    c: SearchCandidate
-  ) =>
-    invoke<number>('track_from_candidate', {
-      folderId,
-      title: c.title,
-      priceTry: c.price_try,
-      storeName: c.store_name,
-      url: c.url,
-      imageUrl: c.image_url,
-      source: c.source,
-    }),
-  trackFromUrl: (folderId: number, url: string) => invoke<number>('track_from_url', { folderId, url }),
-  refreshProduct: (productId: number) => invoke<string>('refresh_product', { productId }),
+  getMarketRates: () => httpJson<MarketRates>('/api/rates'),
+  getHealthStatus: () => httpJson<HealthStatus>('/api/health-status'),
+
+  getFolders: () => httpJson<FolderItem[]>('/api/folders'),
+  createFolder: (name: string) =>
+    httpJson<{ id: number }>('/api/folders', {
+      method: 'POST',
+      body: JSON.stringify({ name }),
+    }).then((r) => r.id),
+
+  getProducts: () => httpJson<ProductDetail[]>('/api/products'),
+
+  // PC'de anlık Ev-IP Rust araması, Web/iPhone'da D1 Kuyruğu -> PC Ev-IP araması!
+  searchLiveTr: (query: string) =>
+    isTauri()
+      ? invoke<SearchCandidate[]>('search_live_tr', { query })
+      : httpJson<SearchCandidate[]>(`/api/search?q=${encodeURIComponent(query)}`),
+
+  trackFromCandidate: (folderId: number, c: SearchCandidate) =>
+    httpJson<{ id: number }>('/api/track-candidate', {
+      method: 'POST',
+      body: JSON.stringify({
+        folderId,
+        title: c.title,
+        priceTry: c.price_try,
+        storeName: c.store_name,
+        url: c.url,
+        imageUrl: c.image_url,
+        source: c.source,
+      }),
+    }).then((r) => r.id),
+
+  trackFromUrl: (folderId: number, url: string) =>
+    httpJson<{ id: number }>('/api/track-url', {
+      method: 'POST',
+      body: JSON.stringify({ folderId, url }),
+    }).then((r) => r.id),
+
+  refreshProduct: (productId: number) =>
+    httpJson<{ message: string }>(`/api/products/${productId}/refresh`, {
+      method: 'POST',
+    }).then((r) => r.message),
+
   setTargetPrice: (productId: number, targetPriceTry: number | null) =>
-    invoke<void>('set_target_price', { productId, targetPriceTry }),
+    httpJson<void>(`/api/products/${productId}/target-price`, {
+      method: 'POST',
+      body: JSON.stringify({ targetPriceTry }),
+    }),
+
   setTrackedSizes: (productId: number, trackedSizes: string) =>
-    invoke<void>('set_tracked_sizes', { productId, trackedSizes }),
-  setProductVote: (productId: number, who: 'metehan' | 'ilayda', vote: string, note?: string) =>
-    invoke<void>('set_product_vote', { productId, who, vote, note: note ?? null }),
-  updateVaultMeta: (update: VaultMetaUpdate) => invoke<void>('update_vault_meta', { update }),
+    httpJson<void>(`/api/products/${productId}/tracked-sizes`, {
+      method: 'POST',
+      body: JSON.stringify({ trackedSizes }),
+    }),
+
+  setProductVote: (
+    productId: number,
+    who: 'metehan' | 'ilayda',
+    vote: string,
+    note?: string
+  ) =>
+    httpJson<void>(`/api/products/${productId}/vote`, {
+      method: 'POST',
+      body: JSON.stringify({ who, vote, note: note ?? null }),
+    }),
+
+  updateVaultMeta: (update: VaultMetaUpdate) =>
+    httpJson<void>(`/api/products/${update.product_id}/vault`, {
+      method: 'POST',
+      body: JSON.stringify(update),
+    }),
+
   incrementWearCount: (productId: number, delta: number) =>
-    invoke<number>('increment_wear_count', { productId, delta }),
-  getDiscoverArchive: () => invoke<DiscoverArchiveItem[]>('get_discover_archive'),
-  toggleMiniHud: () => invoke<boolean>('toggle_mini_hud'),
+    httpJson<{ wear_count: number }>(`/api/products/${productId}/wear`, {
+      method: 'POST',
+      body: JSON.stringify({ delta }),
+    }).then((r) => r.wear_count),
+
+  getDiscoverArchive: () =>
+    isTauri()
+      ? invoke<DiscoverArchiveItem[]>('get_discover_archive')
+      : httpJson<DiscoverArchiveItem[]>('/api/discover-archive'),
+
+  toggleMiniHud: () =>
+    isTauri() ? invoke<boolean>('toggle_mini_hud') : Promise.resolve(false),
+
   markPurchased: (productId: number, priceTry: number | null) =>
-    invoke<void>('mark_purchased', { productId, priceTry }),
-  freezePriceSnapshots: () => invoke<number>('freeze_price_snapshots'),
-  fetchDiscoverDeals: () => invoke<DiscoverItem[]>('fetch_discover_deals'),
-  fetchLiveEvents: () => invoke<EventItem[]>('fetch_live_events'),
-  setEventVote: (eventId: string, who: 'metehan' | 'ilayda', vote: string, ticketBought?: boolean | null) =>
-    invoke<void>('set_event_vote', { eventId, who, vote, ticketBought: ticketBought ?? null }),
-  setActiveTheme: (theme: string) => invoke<void>('set_active_theme', { theme }),
+    httpJson<void>(`/api/products/${productId}/purchase`, {
+      method: 'POST',
+      body: JSON.stringify({ priceTry }),
+    }),
+
+  freezePriceSnapshots: () =>
+    httpJson<{ count: number }>('/api/products/freeze-snapshots', {
+      method: 'POST',
+    }).then((r) => r.count),
+
+  fetchDiscoverDeals: () =>
+    isTauri()
+      ? invoke<DiscoverItem[]>('fetch_discover_deals')
+      : httpJson<DiscoverItem[]>('/api/discover'),
+
+  fetchLiveEvents: () =>
+    isTauri()
+      ? invoke<EventItem[]>('fetch_live_events')
+      : httpJson<EventItem[]>('/api/events'),
+
+  setEventVote: (
+    eventId: string,
+    who: 'metehan' | 'ilayda',
+    vote: string,
+    ticketBought?: boolean | null
+  ) =>
+    httpJson<void>('/api/events/vote', {
+      method: 'POST',
+      body: JSON.stringify({
+        eventId,
+        who,
+        vote,
+        ticketBought: ticketBought ?? null,
+      }),
+    }),
+
+  setActiveTheme: (theme: string) =>
+    httpJson<void>('/api/theme', {
+      method: 'POST',
+      body: JSON.stringify({ theme }),
+    }),
+
   analyzeUsedWithOllama: (
     title: string,
     description: string,
     priceTry: number,
     newRetailTry: number
   ) =>
-    invoke<UsedAiAnalysis>('analyze_used_with_ollama', {
-      title,
-      description,
-      priceTry,
-      newRetailTry,
+    isTauri()
+      ? invoke<UsedAiAnalysis>('analyze_used_with_ollama', {
+          title,
+          description,
+          priceTry,
+          newRetailTry,
+        })
+      : Promise.reject(new Error('Lokal Ollama analizi sadece PC uygulamasında çalışır.')),
+
+  getSavedTotal: () =>
+    httpJson<{ total: number }>('/api/saved-total').then((r) => r.total),
+
+  recordSavings: (deltaTry: number) =>
+    httpJson<{ total: number }>('/api/saved-total', {
+      method: 'POST',
+      body: JSON.stringify({ deltaTry }),
+    }).then((r) => r.total),
+
+  getSniperWatches: () => httpJson<SniperWatch[]>('/api/sniper'),
+  createSniperWatch: (query: string, platform: string, maxPriceTry: number | null) =>
+    httpJson<{ id: number }>('/api/sniper', {
+      method: 'POST',
+      body: JSON.stringify({ query, platform, max_price_try: maxPriceTry }),
+    }).then((r) => r.id),
+  deleteSniperWatch: (id: number) =>
+    httpJson<void>(`/api/sniper/${id}`, { method: 'DELETE' }),
+
+  getMobileAccessInfo: (): Promise<MobileAccessInfo> =>
+    Promise.resolve({
+      lan_url: CLOUD_URL,
+      cloudflare_url: CLOUD_URL,
+      cloudflared_installed: true,
+      tunnel: CLOUD_TUNNEL_STATUS,
     }),
-  getSavedTotal: () => invoke<number>('get_saved_total'),
-  recordSavings: (deltaTry: number) => invoke<number>('record_savings', { deltaTry }),
-  getMobileAccessInfo: () => invoke<MobileAccessInfo>('get_mobile_access_info'),
-  startCloudflareTunnel: (settings?: AlertSettings) =>
-    invoke<TunnelStatus>('start_cloudflare_tunnel', { settings: settings ?? null }),
-  stopCloudflareTunnel: () => invoke<TunnelStatus>('stop_cloudflare_tunnel'),
-  getTunnelStatus: () => invoke<TunnelStatus>('get_tunnel_status'),
+
+  startCloudflareTunnel: (_settings?: AlertSettings) =>
+    Promise.resolve(CLOUD_TUNNEL_STATUS),
+
+  stopCloudflareTunnel: () => Promise.resolve(CLOUD_TUNNEL_STATUS),
+
+  getTunnelStatus: () => Promise.resolve(CLOUD_TUNNEL_STATUS),
+
   moveProductFolder: (productId: number, folderId: number) =>
-    invoke<void>('move_product_folder', { productId, folderId }),
-  deleteProduct: (productId: number) => invoke<void>('delete_product', { productId }),
-  addManualUsed: (req: AddManualUsedRequest) => invoke<number>('add_manual_used', { req }),
-  deleteUsedListing: (listingId: number) => invoke<void>('delete_used_listing', { listingId }),
-  getAlertSettings: () => invoke<AlertSettings>('get_alert_settings'),
-  saveAlertSettings: (settings: AlertSettings) => invoke<void>('save_alert_settings', { settings }),
-  testAlertChannels: (settings: AlertSettings) => invoke<string>('test_alert_channels', { settings }),
-  openExternal: (url: string) => invoke<void>('open_external', { url }),
-  windowMinimize: () => invoke<void>('window_minimize'),
-  windowToggleMaximize: () => invoke<void>('window_toggle_maximize'),
-  windowClose: () => invoke<void>('window_close'),
-  windowStartDragging: () => invoke<void>('window_start_dragging'),
-  getSiteSessions: () => invoke<SiteSessionInfo[]>('get_site_sessions'),
-  openSiteSession: (siteId: string) => invoke<string>('open_site_session', { siteId }),
-  scanEventsViaWebview: () => invoke<string>('scan_events_via_webview'),
-  deepSearchViaWebview: (query: string) => invoke<string>('deep_search_via_webview', { query }),
-  getWebviewSearchResults: () => invoke<SearchCandidate[]>('get_webview_search_results'),
-  testSingleSiteScan: (siteId: string) => invoke<string>('test_single_site_scan', { siteId }),
-  resetSiteSessions: () => invoke<void>('reset_site_sessions'),
+    httpJson<void>(`/api/products/${productId}/move`, {
+      method: 'POST',
+      body: JSON.stringify({ folderId }),
+    }),
+
+  deleteProduct: (productId: number) =>
+    httpJson<void>(`/api/products/${productId}`, { method: 'DELETE' }),
+
+  addManualUsed: (req: AddManualUsedRequest) =>
+    httpJson<{ id: number }>('/api/used', {
+      method: 'POST',
+      body: JSON.stringify(req),
+    }).then((r) => r.id),
+
+  deleteUsedListing: (listingId: number) =>
+    httpJson<void>(`/api/used/${listingId}`, { method: 'DELETE' }),
+
+  getAlertSettings: () => httpJson<AlertSettings>('/api/settings'),
+
+  saveAlertSettings: (settings: AlertSettings) =>
+    httpJson<void>('/api/settings', {
+      method: 'POST',
+      body: JSON.stringify(settings),
+    }),
+
+  testAlertChannels: (_settings?: AlertSettings) =>
+    httpJson<{ message: string }>('/api/notifications/test', {
+      method: 'POST',
+    }).then((r) => r.message),
+
+  openExternal: (url: string) => {
+    if (isTauri()) return invoke<void>('open_external', { url });
+    window.open(url, '_blank', 'noopener,noreferrer');
+    return Promise.resolve();
+  },
+
+  windowMinimize: () =>
+    isTauri() ? invoke<void>('window_minimize') : Promise.resolve(),
+
+  windowToggleMaximize: () =>
+    isTauri() ? invoke<void>('window_toggle_maximize') : Promise.resolve(),
+
+  windowClose: () =>
+    isTauri() ? invoke<void>('window_close') : Promise.resolve(),
+
+  windowStartDragging: () =>
+    isTauri() ? invoke<void>('window_start_dragging') : Promise.resolve(),
+
+  getSiteSessions: () =>
+    isTauri()
+      ? invoke<SiteSessionInfo[]>('get_site_sessions')
+      : httpJson<SiteSessionInfo[]>('/api/sessions'),
+
+  openSiteSession: (siteId: string) =>
+    isTauri()
+      ? invoke<string>('open_site_session', { siteId })
+      : Promise.reject(new Error('Dahili tarayıcı oturumu sadece PC uygulamasında açılır.')),
+
+  scanEventsViaWebview: () =>
+    isTauri()
+      ? invoke<string>('scan_events_via_webview')
+      : Promise.reject(new Error('WebView etkinlik taraması sadece PC uygulamasında çalışır.')),
+
+  deepSearchViaWebview: (query: string) =>
+    isTauri()
+      ? invoke<string>('deep_search_via_webview', { query })
+      : Promise.reject(new Error('Derin tarama (Trendyol/Zara/Sahibinden) sadece PC uygulamasında çalışır.')),
+
+  getWebviewSearchResults: () =>
+    isTauri()
+      ? invoke<SearchCandidate[]>('get_webview_search_results')
+      : Promise.resolve([]),
+
+  testSingleSiteScan: (siteId: string) =>
+    isTauri()
+      ? invoke<string>('test_single_site_scan', { siteId })
+      : Promise.reject(new Error('Site oturum testi sadece PC uygulamasında çalışır.')),
+
+  resetSiteSessions: () =>
+    isTauri() ? invoke<void>('reset_site_sessions') : Promise.resolve(),
 };

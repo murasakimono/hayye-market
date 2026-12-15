@@ -1,0 +1,11 @@
+{
+  "name": "Hayye Market",
+  "short_name": "Hayye",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#080A0D",
+  "theme_color": "#080A0D",
+  "icons": [
+    { "src": "/hayye-icon.png", "sizes": "512x512", "type": "image/png" }
+  ]
+}

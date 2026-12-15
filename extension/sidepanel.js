@@ -1,20 +1,18 @@
 const BRIDGE = 'http://127.0.0.1:47821';
+const CLOUD = 'https://hayye-market.kami-metehan.workers.dev';
 let pageProduct = null;
 const selectedSizes = new Set();
 
 async function syncThemeAndWatchlist() {
   const conn = document.getElementById('conn');
   try {
-    const [pRes, tRes, listRes] = await Promise.all([
-      fetch(`${BRIDGE}/ping`),
-      fetch(`${BRIDGE}/api/theme`),
-      fetch(`${BRIDGE}/api/products`),
+    const [pRes, listRes] = await Promise.all([
+      fetch(`${CLOUD}/ping`),
+      fetch(`${CLOUD}/api/products`),
     ]);
     const p = await pRes.json();
-    conn.textContent = `v${p.version} Bağlı`;
+    conn.textContent = `Bulut v${p.version} ✓`;
     conn.className = 'pill ok';
-    const t = await tRes.json();
-    if (t.theme) document.documentElement.setAttribute('data-theme', t.theme);
     const list = await listRes.json();
     const wEl = document.getElementById('watch');
     if (!list.length) {
@@ -25,7 +23,7 @@ async function syncThemeAndWatchlist() {
       ).join('');
     }
   } catch {
-    conn.textContent = 'Uygulama Kapalı';
+    conn.textContent = 'Bağlantı Yok';
   }
 }
 
@@ -61,11 +59,16 @@ async function startVisualPicker() {
         const title = (document.querySelector('h1')?.textContent || document.title || '').trim();
         const img = document.querySelector('meta[property="og:image"]')?.content || '';
         const store = location.hostname.replace(/^www\./,'').split('.')[0];
+        const payload = { title, url: location.href, primary_url: location.href, price_try: price, store_name: store, image_url: img, custom_css_selector: sel, source: 'brave_picker' };
+        await fetch('https://hayye-market.kami-metehan.workers.dev/api/sync/push', {
+          method: 'POST', headers: {'Content-Type':'application/json'},
+          body: JSON.stringify({ products: [payload] })
+        }).catch(() => {});
         await fetch('http://127.0.0.1:47821/ingest/product', {
           method: 'POST', headers: {'Content-Type':'application/json'},
-          body: JSON.stringify({ title, url: location.href, price_try: price, store_name: store, image_url: img, custom_css_selector: sel })
-        });
-        alert(`Hayye Market: Fiyat kilitlendi (${Math.round(price).toLocaleString('tr-TR')} ₺)`);
+          body: JSON.stringify(payload)
+        }).catch(() => {});
+        alert(`Hayye Market: Fiyat buluta + PC'ye kilitlendi (${Math.round(price).toLocaleString('tr-TR')} ₺)`);
       };
       document.addEventListener('mousemove', onMove, true);
       document.addEventListener('click', onClick, true);
@@ -113,19 +116,26 @@ async function inspectActiveTab() {
       const msg = document.getElementById('msg');
       msg.textContent = 'Kaydediliyor...';
       try {
-        const r = await fetch(`${BRIDGE}/ingest/product`, {
+        const bodyObj = {
+          ...pageProduct,
+          primary_url: pageProduct.url,
+          tracked_sizes: Array.from(selectedSizes).join(', '),
+          target_price_try: Number.isFinite(targetVal) && targetVal > 0 ? targetVal : null,
+          source: 'brave_sidepanel',
+        };
+        const cloudRes = await fetch(`${CLOUD}/api/sync/push`, {
           method: 'POST', headers: {'Content-Type':'application/json'},
-          body: JSON.stringify({
-            ...pageProduct,
-            tracked_sizes: Array.from(selectedSizes).join(', '),
-            target_price_try: Number.isFinite(targetVal) && targetVal > 0 ? targetVal : null,
-          }),
+          body: JSON.stringify({ products: [bodyObj] }),
         });
-        const d = await r.json();
-        msg.textContent = d.ok ? '✓ Kaydedildi!' : (d.error || 'Hata');
+        fetch(`${BRIDGE}/ingest/product`, {
+          method: 'POST', headers: {'Content-Type':'application/json'},
+          body: JSON.stringify(bodyObj),
+        }).catch(() => {});
+        const d = await cloudRes.json();
+        msg.textContent = d.ok ? '✓ Bulut + PC’ye kaydedildi!' : (d.error || 'Hata');
         syncThemeAndWatchlist();
       } catch {
-        msg.textContent = 'Hayye PC uygulaması kapalı.';
+        msg.textContent = 'Bulut bağlantısı kurulamadı.';
       }
     };
   });
