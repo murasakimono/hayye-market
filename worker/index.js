@@ -3,7 +3,7 @@
 // + 3 Katmanlı Kazıyıcı İş Kuyruğu (Worker -> PC Ev-IP -> Brave Aktif Eklenti)
 // + Model Kodu Çapraz Mağaza + 2. El Sniper Radarı + Gerçek Bildirim Hattı.
 
-const VERSION = "5.1.0";
+const VERSION = "5.2.0";
 const PUBLIC_ORIGIN = "https://hayyemarket.com";
 
 const DEFAULT_SETTINGS = {

@@ -38,6 +38,7 @@ import {
 } from 'lucide-react';
 import { api, isTauri } from './api';
 import { AuthGate } from './components/AuthGate';
+import { GuideModal } from './components/GuideModal';
 import { extractAmbientColor } from './colorExtract';
 import { CommandPalette, PaletteIcons } from './components/CommandPalette';
 import { OdometerPrice } from './components/OdometerPrice';
@@ -191,6 +192,13 @@ export default function App() {
   const [invites, setInvites] = useState<InviteCode[]>([]);
   const [registeredUsers, setRegisteredUsers] = useState<AuthUser[]>([]);
   const [ownerFilter, setOwnerFilter] = useState<'all' | 'mine' | 'partner'>('all');
+  const [showGuide, setShowGuide] = useState<boolean>(() => {
+    try {
+      return !localStorage.getItem('hayye_guide_seen');
+    } catch {
+      return false;
+    }
+  });
   const searchRef = useRef<HTMLInputElement>(null);
 
   // Modals & tools
@@ -335,6 +343,26 @@ export default function App() {
       window.removeEventListener('keydown', onKey);
     };
   }, []);
+
+  // iPhone / Android Paylaş (Share Target / iOS Shortcut ?share_url=...) otomatik ürün yakalama
+  useEffect(() => {
+    if (!currentUser || typeof window === 'undefined') return;
+    const params = new URLSearchParams(window.location.search);
+    const raw = params.get('share_url') || params.get('url') || params.get('share_text') || '';
+    const match = raw.match(/https?:\/\/[^\s]+/i);
+    if (!match) return;
+    const sharedUrl = match[0].trim();
+    window.history.replaceState({}, '', window.location.pathname);
+    notify('Paylaşılan ürün listene ekleniyor...');
+    api
+      .trackFromUrl(activeFolder ?? 1, sharedUrl)
+      .then(async (pid) => {
+        await loadAll();
+        setSelectedId(pid);
+        notify('✓ Paylaşılan ürün listene eklendi!');
+      })
+      .catch((err) => notify(`Eklenemedi: ${String(err)}`));
+  }, [currentUser?.id]);
 
   const selected = useMemo(
     () => products.find((p) => p.id === selectedId) ?? null,
@@ -860,22 +888,22 @@ export default function App() {
             api.windowToggleMaximize().catch(() => {});
           }
         }}
-        className="sticky top-0 z-30 px-5 py-3 glass-panel select-none"
+        className="sticky top-0 z-30 px-3 sm:px-5 pb-3 safe-top glass-panel select-none"
         style={{ borderLeft: 'none', borderRight: 'none', borderTop: 'none' }}
       >
-        <div className="max-w-[1440px] mx-auto flex items-center gap-4">
+        <div className="max-w-[1440px] mx-auto flex flex-wrap md:flex-nowrap items-center justify-between gap-2.5 sm:gap-4">
           {/* Brand */}
-          <div className="flex items-center gap-3 shrink-0">
+          <div className="flex items-center gap-2.5 sm:gap-3 shrink-0">
             <motion.img
               whileHover={{ rotate: -4, scale: 1.06 }}
               transition={{ type: 'spring', stiffness: 400, damping: 20 }}
               src="/hayye-icon.png"
               alt="Hayye Market"
-              className="w-10 h-10 rounded-xl shadow-lg"
+              className="w-8 h-8 sm:w-10 sm:h-10 rounded-xl shadow-lg"
               style={{ border: '1px solid var(--border-strong)' }}
             />
             <div>
-              <div className="font-editorial text-2xl leading-none tracking-tight">Hayye Market</div>
+              <div className="font-editorial text-xl sm:text-2xl leading-none tracking-tight">Hayye Market</div>
               <div className="flex items-center gap-2 mt-0.5 text-[10px] font-mono-num" style={{ color: 'var(--muted)' }}>
                 <span className="inline-flex items-center gap-1" style={{ color: 'var(--accent)' }}>
                   <span className="w-1.5 h-1.5 rounded-full animate-pulse" style={{ background: 'var(--accent)' }} />
@@ -903,8 +931,8 @@ export default function App() {
             </div>
           </div>
 
-          {/* Centered Floating Search Pill */}
-          <div className="relative flex-1 max-w-2xl mx-auto">
+          {/* Centered Floating Search Pill (Full-width row 2 on mobile for thumb comfort) */}
+          <div className="relative order-last md:order-none w-full md:w-auto md:flex-1 max-w-2xl mx-auto">
             <form onSubmit={handleSearchOrUrl} className="relative flex items-center">
               <Search className="w-4 h-4 absolute left-4 pointer-events-none" style={{ color: 'var(--muted)' }} />
               <input
@@ -1094,10 +1122,21 @@ export default function App() {
               <span className="text-[10px] font-mono-num opacity-65">⌘K</span>
             </button>
 
+            {/* Quick Guide Button (?) */}
+            <button
+              type="button"
+              onClick={() => setShowGuide(true)}
+              title="Nasıl Kullanılır? (Rehber & iPhone Paylaş Kısayolu)"
+              className="w-8 h-8 sm:w-9 sm:h-9 rounded-full font-mono-num text-xs font-bold flex items-center justify-center cursor-pointer transition"
+              style={{ background: 'var(--surface-2)', border: '1px solid var(--border)', color: 'var(--accent)' }}
+            >
+              ?
+            </button>
+
             <button
               onClick={cycleCurrency}
               title="TL / USD / Gram Altın geçişi"
-              className="px-3.5 py-2 rounded-full font-mono-num text-xs font-semibold cursor-pointer transition"
+              className="hidden sm:inline-flex px-3.5 py-2 rounded-full font-mono-num text-xs font-semibold cursor-pointer transition"
               style={{ background: 'var(--surface-2)', border: '1px solid var(--border)' }}
             >
               {currency === 'GOLD' ? 'ALTIN' : currency}
@@ -2166,6 +2205,11 @@ export default function App() {
                           İKİMİZ DE AL ✓
                         </span>
                       )}
+                      {p.shared_note?.includes('Hediye İpucu') && (
+                        <span className="px-2.5 py-1 rounded-full text-[10px] font-bold bg-rose-500/85 text-white shadow">
+                          🎁 Hediye İpucu
+                        </span>
+                      )}
                       {p.last_scrape_status && p.last_scrape_status !== 'ok' && (
                         <span className="px-2 py-0.5 rounded-full text-[10px] font-medium bg-amber-500/30 text-amber-200 border border-amber-400/40 backdrop-blur-md">
                           {p.last_scrape_status === 'waiting_brave'
@@ -2319,6 +2363,19 @@ export default function App() {
                           Güven %{p.avg_trust_score}
                         </span>
                         <div className="flex items-center gap-1.5">
+                          {currentUser.role === 'partner' && !p.shared_note?.includes('Hediye İpucu') && (
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                handleVote(p.id, 'ilayda', 'buy', '🎁 İlayda beğendi (Hediye İpucu)');
+                                notify('🎁 Metehan’a hediye ipucu olarak yollandı!');
+                              }}
+                              className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-rose-500/20 text-rose-300 border border-rose-400/30 cursor-pointer"
+                            >
+                              🎁 Metehan’a Yolla
+                            </button>
+                          )}
                           {p.vote_metehan && (
                             <span className="px-2 py-0.5 rounded-full text-[9px] font-semibold" style={{ background: mv.bg, color: mv.color }}>
                               M: {mv.text}
@@ -2340,9 +2397,9 @@ export default function App() {
         )}
       </main>
 
-      {/* Bottom Floating Liquid Glass Pill Dock with Framer Motion layoutId */}
-      <nav className="fixed bottom-5 left-1/2 -translate-x-1/2 z-40">
-        <div className="flex items-center gap-1 p-1.5 rounded-full glass-panel shadow-2xl">
+      {/* Bottom Floating Liquid Glass Pill Dock (Mobile Safe-Area + Scrollable) */}
+      <nav className="fixed bottom-0 sm:bottom-5 left-0 right-0 sm:left-1/2 sm:right-auto sm:-translate-x-1/2 z-40 px-2 sm:px-0 pb-2 sm:pb-0 safe-bottom flex justify-center pointer-events-none">
+        <div className="pointer-events-auto flex items-center gap-1 p-1.5 rounded-full glass-panel shadow-2xl max-w-full overflow-x-auto no-scrollbar">
           {(
             [
               { id: 'discover', label: 'Keşfet', icon: Compass, badge: 0 },
@@ -2480,24 +2537,38 @@ export default function App() {
                       style={{ background: 'var(--accent)', color: 'var(--accent-ink)' }}
                     >
                       <Zap className="w-4 h-4" />
-                      Hızlı Alım / Sepet
+                      Mağazaya Git
                     </motion.button>
-                    <motion.button
-                      whileTap={{ scale: 0.96 }}
-                      onClick={() => handleMarkPurchased(selected)}
-                      className="py-3 px-4 rounded-2xl text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer"
-                      style={{
-                        background:
-                          selected.purchased_price_try !== null
-                            ? 'color-mix(in srgb, var(--accent) 16%, transparent)'
-                            : 'var(--surface-2)',
-                        color: selected.purchased_price_try !== null ? 'var(--accent)' : 'var(--ink)',
-                        border: '1px solid var(--border)',
-                      }}
-                    >
-                      <Package className="w-4 h-4" />
-                      {selected.purchased_price_try !== null ? '14 Gün Korumada ✓' : 'Aldım (14 Gün Koru)'}
-                    </motion.button>
+                    {currentUser.role === 'partner' ? (
+                      <motion.button
+                        whileTap={{ scale: 0.96 }}
+                        onClick={() => {
+                          handleVote(selected.id, 'ilayda', 'buy', '🎁 İlayda beğendi (Hediye İpucu)');
+                          notify('🎁 Metehan’a hediye ipucu olarak yollandı!');
+                        }}
+                        className="py-3 px-4 rounded-2xl text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer bg-rose-500/20 text-rose-300 border border-rose-400/40"
+                      >
+                        <Gift className="w-4 h-4" />
+                        {selected.shared_note?.includes('Hediye İpucu') ? 'Metehan’a Yollandı ✓' : 'Metehan’a Yolla'}
+                      </motion.button>
+                    ) : (
+                      <motion.button
+                        whileTap={{ scale: 0.96 }}
+                        onClick={() => handleMarkPurchased(selected)}
+                        className="py-3 px-4 rounded-2xl text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer"
+                        style={{
+                          background:
+                            selected.purchased_price_try !== null
+                              ? 'color-mix(in srgb, var(--accent) 16%, transparent)'
+                              : 'var(--surface-2)',
+                          color: selected.purchased_price_try !== null ? 'var(--accent)' : 'var(--ink)',
+                          border: '1px solid var(--border)',
+                        }}
+                      >
+                        <Package className="w-4 h-4" />
+                        {selected.purchased_price_try !== null ? 'Alındı ✓' : 'Aldım İşaretle'}
+                      </motion.button>
+                    )}
                   </div>
 
                   {/* Inditex Wave & SINT Timing Card */}
@@ -3238,6 +3309,17 @@ export default function App() {
           />
         )}
       </AnimatePresence>
+
+      <GuideModal
+        open={showGuide}
+        isPartner={currentUser.role === 'partner'}
+        onClose={() => {
+          setShowGuide(false);
+          try {
+            localStorage.setItem('hayye_guide_seen', '1');
+          } catch {}
+        }}
+      />
 
       <AnimatePresence>
         {toast && (
