@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Hayye Market",
-  "version": "5.1.0",
+  "version": "7.0.0",
   "description": "75+ Türkiye mağazası ve rastgele butiklerde aktif arka plan kazıyıcı, kalıcı Yan Panel, Görsel Fiyat Seçici, 2. El Sniper ve canlı bulut senkronu.",
   "icons": {
     "16": "icons/icon16.png",

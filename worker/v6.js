@@ -566,10 +566,67 @@ export async function handleV6Routes(request, env, path, method, user, json) {
     ).bind(voteWs, evId).run();
     await env.DB.prepare(`UPDATE user_event_votes SET ${col} = 'go' WHERE workspace_id = ?1 AND event_id = ?2`).bind(voteWs, evId).run();
 
+    // Partner eklediyse yöneticiye anında ntfy bildirimi gönder
+    if (user.role === "partner" && user.partner_workspace_id) {
+      await sendUserNtfy(env.DB, Number(user.partner_workspace_id), "🎟️ Yeni Etkinlik Önerisi", `${user.display_name} Sahne'ye ekledi: ${title}`);
+    }
+
     return json({ ok: true, id: evId, title });
   }
 
+  // 11. Kıyafet Beden Stoğu Alarmı (watch_size)
+  const watchSizeM = path.match(/^\/api\/products\/(\d+)\/watch-size$/);
+  if (watchSizeM && method === "POST") {
+    const b = await request.json();
+    const sz = String(b.size || "").trim().toUpperCase().slice(0, 16);
+    await env.DB.prepare("UPDATE products SET watch_size = ?1 WHERE id = ?2").bind(sz, Number(watchSizeM[1])).run();
+    return json({ ok: true, watch_size: sz });
+  }
+
   return null;
+}
+
+export async function sendUserNtfy(db, userId, title, message, tags = ["bell"]) {
+  try {
+    const row = await db.prepare("SELECT ntfy_topic FROM users WHERE id = ?1").bind(userId).first();
+    const topic = String(row?.ntfy_topic || "").trim();
+    if (!topic) return false;
+    const r = await fetch("https://ntfy.sh", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        topic,
+        title: String(title || "Hayye Market").slice(0, 100),
+        message: String(message || "").slice(0, 300),
+        priority: 4,
+        tags,
+        click: "https://hayyemarket.com",
+      }),
+    });
+    return r.ok;
+  } catch {
+    return false;
+  }
+}
+
+export async function runDailySubscriptionNtfy(db) {
+  const now = new Date();
+  // Sadece TR saati ~12:00 civarı (UTC 09:00-09:29) günde 1 kez çalıştır
+  if (now.getUTCHours() !== 9 || now.getUTCMinutes() >= 30) return 0;
+  const tomorrowDay = new Date(now.getTime() + 86400000).getUTCDate();
+  const subs = (await db.prepare("SELECT user_id, name, amount_try FROM subscriptions WHERE active = 1 AND billing_day = ?1").bind(tomorrowDay).all()).results || [];
+  let sent = 0;
+  for (const s of subs) {
+    const ok = await sendUserNtfy(
+      db,
+      s.user_id,
+      "📦 Yarın Abonelik Ödemen Var",
+      `${s.name} yarın yenileniyor (${Math.round(Number(s.amount_try || 0))} ₺).`,
+      ["credit_card", "calendar"]
+    );
+    if (ok) sent++;
+  }
+  return sent;
 }
 
 export function normalizeCitySlug(city) {

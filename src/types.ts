@@ -146,6 +146,7 @@ export interface ProductDetail {
   owner_name?: string;
   wish_tag?: string;
   personal_note?: string;
+  watch_size?: string;
 }
 
 export interface AuthUser {

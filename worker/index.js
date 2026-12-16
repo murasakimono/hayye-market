@@ -9,9 +9,9 @@ import {
   refreshTelegramChannels,
   sendMonthlyWinnerReport,
 } from "./extras.js";
-import { handleV6Routes, scrapeCloudEvents } from "./v6.js";
+import { handleV6Routes, scrapeCloudEvents, sendUserNtfy, runDailySubscriptionNtfy } from "./v6.js";
 
-const VERSION = "6.3.0";
+const VERSION = "7.0.0";
 const PUBLIC_ORIGIN = "https://hayyemarket.com";
 
 const DEFAULT_SETTINGS = {
@@ -698,6 +698,13 @@ async function upsertProduct(db, data) {
 
   if (Array.isArray(sizes) && sizes.length > 0 && pid) {
     await db.prepare("UPDATE products SET sizes_json = ?1 WHERE id = ?2").bind(JSON.stringify(sizes), pid).run();
+    const wRow = await db.prepare("SELECT watch_size, workspace_id, title FROM products WHERE id = ?1").bind(pid).first();
+    if (wRow?.watch_size) {
+      const hit = sizes.find((s) => String(s.size || "").toUpperCase() === String(wRow.watch_size).toUpperCase() && s.in_stock);
+      if (hit) {
+        await sendUserNtfy(db, Number(wRow.workspace_id || 1), "👗 Beden Stoğa Girdi!", `${wRow.title} (${wRow.watch_size} beden) stoğa döndü!`, ["shirt", "fire"]);
+      }
+    }
   }
 
   if (price_try > 0 && pid) {
@@ -1380,6 +1387,10 @@ export default {
           if (b.who) {
             const col = String(b.who).toLowerCase() === "ilayda" ? "vote_ilayda" : "vote_metehan";
             await env.DB.prepare(`UPDATE user_event_votes SET ${col} = ?1 WHERE workspace_id = ?2 AND event_id = ?3`).bind(b.vote || "", voteWs, b.eventId).run();
+            if (b.vote === "go" && activeUser.role === "partner" && activeUser.partner_workspace_id) {
+              const evRow = await env.DB.prepare("SELECT title FROM webview_events WHERE id = ?1").bind(b.eventId).first();
+              await sendUserNtfy(env.DB, Number(activeUser.partner_workspace_id), "🎟️ Gidelim Oyu!", `${activeUser.display_name} bu etkinliğe 'Gidelim' dedi: ${evRow?.title || "Etkinlik"}`, ["tickets", "heart"]);
+            }
           }
           if (b.ticketBought !== undefined && b.ticketBought !== null) {
             await env.DB.prepare("UPDATE user_event_votes SET ticket_bought = ?1 WHERE workspace_id = ?2 AND event_id = ?3").bind(b.ticketBought ? 1 : 0, voteWs, b.eventId).run();
@@ -1469,7 +1480,9 @@ export default {
         });
       }
     } catch {}
-    // 3. Her ayın 1'inde gece 00:00–00:35 UTC arası geçen ayın Sepet Avı 100 TL şampiyonunu info@murasakimono.com'a raporla
+    // 3. Yarın abonelik ödemesi olan kullanıcılara kişisel ntfy hatırlatması (günde 1 kez)
+    try { await runDailySubscriptionNtfy(env.DB); } catch {}
+    // 4. Her ayın 1'inde gece 00:00–00:35 UTC arası geçen ayın Sepet Avı 100 TL şampiyonunu info@murasakimono.com'a raporla
     const now = new Date();
     if (now.getUTCDate() === 1 && now.getUTCHours() === 0 && now.getUTCMinutes() < 35) {
       try { await sendMonthlyWinnerReport(env.DB, sendAlerts); } catch {}

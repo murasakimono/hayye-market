@@ -17,22 +17,22 @@ chrome.alarms.onAlarm.addListener((alarm) => {
   }
 });
 
-// Aktifken her 6 saniyede bir kuyruğu kontrol et (hızlı mobil yanıt)
+// Aktifken her 25 saniyede bir kuyruğu kontrol et (Cloudflare 100K/gün kota dostu)
 setInterval(() => {
   tick();
-}, 6000);
+}, 25000);
 
 tick();
 
 async function sendHeartbeat() {
   const now = Date.now();
-  if (now - lastHeartbeat < 25000) return;
+  if (now - lastHeartbeat < 90000) return;
   lastHeartbeat = now;
   try {
     await fetch(`${CLOUD_API}/api/heartbeat`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ worker_id: "brave", meta: { version: "5.0.0" } }),
+      body: JSON.stringify({ worker_id: "brave", meta: { version: "7.0.0" } }),
     });
   } catch {}
 }

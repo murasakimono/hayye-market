@@ -308,8 +308,9 @@ export default function App() {
       .catch(() => setAuthChecked(true));
     api.getMarketRates().then(setRates).catch(() => {});
     const timer = setInterval(() => {
+      if (typeof document !== 'undefined' && document.hidden) return;
       loadAll();
-    }, 20000);
+    }, 120000);
     // Live SSE real-time sync (Tauri desktop local bridge)
     let es: EventSource | null = null;
     if (isTauri()) try {
@@ -1064,6 +1065,46 @@ export default function App() {
                       </button>
                     </div>
                   </div>
+                  {/* Her Şeyi Bulan Akıllı Arama: Kendi Galerinden & Sahne Etkinliklerinden Anında Eşleşmeler */}
+                  {query.trim().length >= 2 && (() => {
+                    const qLow = query.trim().toLowerCase();
+                    const localProds = products.filter((p) => p.title.toLowerCase().includes(qLow)).slice(0, 3);
+                    const localEvs = events.filter((ev) => ev.title.toLowerCase().includes(qLow) || ev.venue.toLowerCase().includes(qLow)).slice(0, 3);
+                    if (localProds.length === 0 && localEvs.length === 0) return null;
+                    return (
+                      <div className="px-4 py-2.5 space-y-1.5" style={{ background: 'var(--surface-2)', borderBottom: '1px solid var(--border)' }}>
+                        {localProds.map((lp) => (
+                          <button
+                            key={`lp-${lp.id}`}
+                            type="button"
+                            onClick={() => {
+                              setShowCandidates(false);
+                              setSelectedId(lp.id);
+                            }}
+                            className="w-full text-left px-3 py-1.5 rounded-xl text-xs flex items-center justify-between gap-2 hover:bg-white/5 cursor-pointer"
+                          >
+                            <span className="truncate">📦 <strong>Galerinde:</strong> {lp.title}</span>
+                            <span className="font-mono-num text-[11px] shrink-0" style={{ color: 'var(--accent)' }}>{fmtPrice(lp.best_new_try)}</span>
+                          </button>
+                        ))}
+                        {localEvs.map((le) => (
+                          <button
+                            key={`le-${le.id}`}
+                            type="button"
+                            onClick={() => {
+                              setShowCandidates(false);
+                              setStageQuery(query.trim());
+                              setActiveTab('stage');
+                            }}
+                            className="w-full text-left px-3 py-1.5 rounded-xl text-xs flex items-center justify-between gap-2 hover:bg-white/5 cursor-pointer"
+                          >
+                            <span className="truncate">🎟️ <strong>Sahne’de:</strong> {le.title}</span>
+                            <span className="text-[10px] shrink-0" style={{ color: 'var(--accent)' }}>{le.price_label || 'Gör'}</span>
+                          </button>
+                        ))}
+                      </div>
+                    );
+                  })()}
                   {searching ? (
                     <div className="p-8 text-center text-xs" style={{ color: 'var(--muted)' }}>
                       Akakçe, Amazon TR ve Vatan canlı taranıyor...
@@ -1504,6 +1545,54 @@ export default function App() {
                   ))}
                 </div>
               )}
+            </div>
+          )}
+
+          {(activeTab === 'gallery' || activeTab === 'radar' || activeTab === 'moodboard' || activeTab === 'orders' || activeTab === 'shared') && (
+            <div className="space-y-2.5 w-full">
+              {/* ⚡ Bugün Akıllı Özet & Kompakt Galeri Görünüm Çubuğu */}
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-1 p-1 rounded-full overflow-x-auto no-scrollbar" style={{ background: 'var(--surface-2)', border: '1px solid var(--border)' }}>
+                  {([
+                    { id: 'gallery', label: 'Koleksiyon' },
+                    { id: 'radar', label: `🔥 Radar (${radarProducts.length})` },
+                    { id: 'moodboard', label: '🎨 Moodboard' },
+                    { id: 'orders', label: `📦 Aldıklarım (${purchasedProducts.length})` },
+                  ] as const).map((v) => (
+                    <button
+                      key={v.id}
+                      type="button"
+                      onClick={() => setActiveTab(v.id)}
+                      className="shrink-0 px-3 py-1 rounded-full text-[11px] font-semibold cursor-pointer transition"
+                      style={
+                        activeTab === v.id
+                          ? { background: 'var(--ink)', color: 'var(--bg)' }
+                          : { color: 'var(--muted)' }
+                      }
+                    >
+                      {v.label}
+                    </button>
+                  ))}
+                </div>
+                <div className="flex items-center gap-1.5 text-[11px]">
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('stage')}
+                    className="px-2.5 py-1 rounded-full font-semibold cursor-pointer"
+                    style={{ background: 'var(--surface-2)', border: '1px solid var(--border)', color: 'var(--muted)' }}
+                  >
+                    🎟️ {events.length} Etkinlik
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('kasa')}
+                    className="px-2.5 py-1 rounded-full font-mono-num font-semibold cursor-pointer"
+                    style={{ background: 'var(--surface-2)', border: '1px solid var(--border)', color: 'var(--accent)' }}
+                  >
+                    Au {Math.round(rates.gold_gram_try)}₺
+                  </button>
+                </div>
+              </div>
             </div>
           )}
 
@@ -2661,21 +2750,18 @@ export default function App() {
         )}
       </main>
 
-      {/* Desktop Floating Liquid Glass Pill Dock */}
+      {/* Desktop Compact 6-Tab Floating Liquid Glass Pill Dock */}
       <nav className="hidden sm:flex fixed bottom-5 left-1/2 -translate-x-1/2 z-40 justify-center pointer-events-none">
         <div className="pointer-events-auto flex items-center gap-1 p-1.5 rounded-full glass-panel shadow-2xl max-w-[96vw] overflow-x-auto no-scrollbar">
           {(
             [
+              { id: 'gallery', label: 'Galeri', icon: LayoutGrid, badge: radarProducts.length },
               { id: 'discover', label: 'Keşfet', icon: Compass, badge: 0 },
               { id: 'stage', label: 'Sahne', icon: Ticket, badge: radarEventCount },
-              { id: 'gallery', label: 'Galeri', icon: LayoutGrid, badge: 0 },
-              { id: 'radar', label: 'Radar', icon: Flame, badge: radarProducts.length },
               { id: 'kasa', label: 'Kasa', icon: Coins, badge: 0 },
               { id: 'group', label: 'Grup', icon: Share2, badge: 0 },
               { id: 'games', label: 'Oyun', icon: Gamepad2, badge: 0 },
               ...(hasPartner ? [{ id: 'shared' as DockTab, label: 'Ortak', icon: Users, badge: 0 }] : []),
-              { id: 'moodboard', label: 'Moodboard', icon: Layers, badge: 0 },
-              { id: 'orders', label: 'Sipariş', icon: Package, badge: purchasedProducts.length },
             ] as const
           ).map((item) => {
             const Icon = item.icon;
@@ -2850,13 +2936,51 @@ export default function App() {
                     </div>
                   )}
 
-                  {/* Kıyafet / Ayakkabı Beden Tablosu */}
+                  {/* Kıyafet / Ayakkabı Beden Tablosu + Beden Stoğu Alarmı */}
                   {isFashionProduct(selected.title, selected.primary_url, selected.folder_name, selected.sizes.length > 0) && (
-                    <SizeChartPanel
-                      title={selected.title}
-                      url={selected.primary_url}
-                      folderName={selected.folder_name}
-                    />
+                    <div className="space-y-2.5">
+                      <div className="p-3.5 rounded-2xl space-y-2" style={{ background: 'var(--surface-2)', border: '1px solid var(--border)' }}>
+                        <div className="text-[11px] font-bold flex items-center justify-between">
+                          <span>🔔 Beden Stoğu Alarmı (ntfy)</span>
+                          {selected.watch_size && (
+                            <span style={{ color: 'var(--accent)' }}>Takipte: {selected.watch_size}</span>
+                          )}
+                        </div>
+                        <div className="flex flex-wrap gap-1.5">
+                          {(selected.sizes.length > 0
+                            ? selected.sizes.map((s) => s.size)
+                            : ['XS', 'S', 'M', 'L', 'XL', 'XXL']
+                          ).map((sz) => {
+                            const act = (selected.watch_size || '').toUpperCase() === sz.toUpperCase();
+                            return (
+                              <button
+                                key={sz}
+                                type="button"
+                                onClick={async () => {
+                                  const nextSz = act ? '' : sz;
+                                  await api.setWatchSize(selected.id, nextSz);
+                                  await loadAll();
+                                  notify(nextSz ? `🔔 ${nextSz} beden stoğa girince ntfy bildirimi gelecek!` : 'Beden alarmı kapatıldı.');
+                                }}
+                                className="px-2.5 py-1 rounded-lg text-[11px] font-mono-num font-bold cursor-pointer transition"
+                                style={{
+                                  background: act ? 'var(--accent)' : 'var(--bg)',
+                                  color: act ? 'var(--accent-ink)' : 'var(--muted)',
+                                  border: `1px solid ${act ? 'var(--accent)' : 'var(--border)'}`,
+                                }}
+                              >
+                                {sz}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                      <SizeChartPanel
+                        title={selected.title}
+                        url={selected.primary_url}
+                        folderName={selected.folder_name}
+                      />
+                    </div>
                   )}
 
                   {/* İstek Listesi Etiketi & Kişisel Not */}

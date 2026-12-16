@@ -495,4 +495,10 @@ export const api = {
       image_url: string;
       note: string;
     }>('/api/preview-url', { method: 'POST', body: JSON.stringify({ url }) }),
+
+  setWatchSize: (productId: number, size: string) =>
+    httpJson<{ ok: boolean; watch_size: string }>(`/api/products/${productId}/watch-size`, {
+      method: 'POST',
+      body: JSON.stringify({ size }),
+    }),
 };
