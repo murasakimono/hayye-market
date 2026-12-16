@@ -144,6 +144,8 @@ export interface ProductDetail {
   model_code?: string;
   workspace_id?: number;
   owner_name?: string;
+  wish_tag?: string;
+  personal_note?: string;
 }
 
 export interface AuthUser {

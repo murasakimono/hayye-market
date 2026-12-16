@@ -3,7 +3,14 @@
 // + 3 Katmanlı Kazıyıcı İş Kuyruğu (Worker -> PC Ev-IP -> Brave Aktif Eklenti)
 // + Model Kodu Çapraz Mağaza + 2. El Sniper Radarı + Gerçek Bildirim Hattı.
 
-const VERSION = "5.3.0";
+import {
+  handlePublicExtras,
+  handleAuthedExtras,
+  refreshTelegramChannels,
+  sendMonthlyWinnerReport,
+} from "./extras.js";
+
+const VERSION = "5.5.0";
 const PUBLIC_ORIGIN = "https://hayyemarket.com";
 
 const DEFAULT_SETTINGS = {
@@ -528,6 +535,8 @@ async function listProducts(db, user) {
       last_scrape_at: p.last_scrape_at || p.updated_at || "",
       last_scrape_source: p.last_scrape_source || "",
       model_code: p.model_code || extractModelCode(p.title),
+      wish_tag: p.wish_tag || "",
+      personal_note: p.personal_note || "",
     };
   });
 }
@@ -967,6 +976,10 @@ export default {
         return json({ ok: true, synced });
       }
 
+      // Public Surprise List endpoint (/api/public/list/:code)
+      const pubRes = await handlePublicExtras(request, env, path, method, json);
+      if (pubRes) return pubRes;
+
       // --- PROTECTED API ROUTES (Require login once users exist) ---
       if (path.startsWith("/api/")) {
         const userCountRow = await env.DB.prepare("SELECT COUNT(*) as c FROM users").first();
@@ -1342,6 +1355,10 @@ export default {
         if (method === "GET" && path === "/api/sessions") {
           return json((await env.DB.prepare("SELECT * FROM webview_sessions").all()).results || []);
         }
+
+        // Faz A & B Extras (Wishlist, Shared Lists, Group Deals/Polls, Games, Daily Guess, Telegram, Aktüel, DH)
+        const extraRes = await handleAuthedExtras(request, env, path, method, activeUser, json, sendAlerts);
+        if (extraRes) return extraRes;
       }
 
       if (env.ASSETS) {
@@ -1353,6 +1370,28 @@ export default {
       return new Response("Not Found", { status: 404 });
     } catch (err) {
       return json({ error: String(err?.message || err) }, 500);
+    }
+  },
+
+  async scheduled(_event, env) {
+    // 1. Telegram indirim kanallarını tazele
+    try { await refreshTelegramChannels(env.DB); } catch {}
+    // 2. En uzun süredir güncellenmemiş 5 ürünü arka plan fiyat nöbetine (PC/Brave kuyruğu) at
+    try {
+      const stale = (await env.DB
+        .prepare("SELECT id, workspace_id, folder_id, title, primary_url FROM products WHERE primary_url LIKE 'http%' ORDER BY updated_at ASC LIMIT 5")
+        .all()).results || [];
+      for (const p of stale) {
+        const target = isWafHost(p.primary_url) ? "brave" : "pc";
+        await enqueueJob(env.DB, "refresh_product", target, {
+          product_id: p.id, workspace_id: p.workspace_id, folder_id: p.folder_id, url: p.primary_url, title: p.title,
+        });
+      }
+    } catch {}
+    // 3. Her ayın 1'inde gece 00:00–00:35 UTC arası geçen ayın Sepet Avı 100 TL şampiyonunu info@murasakimono.com'a raporla
+    const now = new Date();
+    if (now.getUTCDate() === 1 && now.getUTCHours() === 0 && now.getUTCMinutes() < 35) {
+      try { await sendMonthlyWinnerReport(env.DB, sendAlerts); } catch {}
     }
   },
 };

@@ -11,6 +11,7 @@ import {
   ExternalLink,
   Flame,
   FolderPlus,
+  Gamepad2,
   Gift,
   Globe,
   Heart,
@@ -22,6 +23,7 @@ import {
   RefreshCw,
   Search,
   Settings,
+  Share2,
   ShieldCheck,
   Shirt,
   ShoppingBag,
@@ -38,7 +40,11 @@ import {
 } from 'lucide-react';
 import { api, isTauri } from './api';
 import { AuthGate } from './components/AuthGate';
+import { GamesHub } from './components/GamesHub';
+import { GroupHub } from './components/GroupHub';
 import { GuideModal } from './components/GuideModal';
+import { PublicListView } from './components/PublicListView';
+import { SuperDiscover } from './components/SuperDiscover';
 import { extractAmbientColor } from './colorExtract';
 import { CommandPalette, PaletteIcons } from './components/CommandPalette';
 import { OdometerPrice } from './components/OdometerPrice';
@@ -69,10 +75,10 @@ import {
   fmtUsd,
 } from './types';
 
-type DockTab = 'discover' | 'stage' | 'gallery' | 'radar' | 'shared' | 'moodboard' | 'orders';
+type DockTab = 'discover' | 'stage' | 'gallery' | 'radar' | 'group' | 'games' | 'shared' | 'moodboard' | 'orders';
 type DiscoverCategory = 'all' | 'personal' | 'flash' | 'tech' | 'fashion' | 'cosmetics' | 'home';
 type StageCategory = 'all' | 'radar' | 'konser' | 'tiyatro' | 'standup' | 'tickets';
-type CurrencyMode = 'TRY' | 'USD' | 'GOLD';
+type CurrencyMode = 'TRY' | 'USD' | 'GOLD' | 'DONER';
 
 function daysSince(iso: string | null): number {
   if (!iso) return 999;
@@ -193,6 +199,8 @@ export default function App() {
   const [registeredUsers, setRegisteredUsers] = useState<AuthUser[]>([]);
   const [ownerFilter, setOwnerFilter] = useState<'all' | 'mine' | 'partner'>('all');
   const [userCity, setUserCity] = useState<string>('İstanbul');
+  const [badges, setBadges] = useState<string[]>([]);
+  const [personalNoteInput, setPersonalNoteInput] = useState('');
   const [showGuide, setShowGuide] = useState<boolean>(() => {
     try {
       return !localStorage.getItem('hayye_guide_seen');
@@ -257,6 +265,7 @@ export default function App() {
       api.getDiscoverArchive().then(setArchiveDeals).catch(() => {});
       api.getHealthStatus().then(setHealth).catch(() => {});
       api.getSniperWatches().then(setSniperWatches).catch(() => {});
+      api.getBadges().then((r) => setBadges(r.badges || [])).catch(() => {});
     } catch {
       applyThemeToDom(activeTheme);
     }
@@ -375,6 +384,7 @@ export default function App() {
     if (selected) {
       setTargetInput(selected.target_price_try ? String(Math.round(selected.target_price_try)) : '');
       setNoteInput(selected.shared_note || '');
+      setPersonalNoteInput(selected.personal_note || '');
       setVaultDraft({
         cargo_company: selected.cargo_company || 'HepsiJet',
         cargo_tracking_no: selected.cargo_tracking_no || '',
@@ -660,11 +670,12 @@ export default function App() {
   const fmtPrice = (tryVal: number) => {
     if (currency === 'USD') return fmtUsd(tryVal / Math.max(1, rates.usd_try));
     if (currency === 'GOLD') return `${(tryVal / Math.max(100, rates.gold_gram_try)).toFixed(2)} gr`;
+    if (currency === 'DONER') return `${(tryVal / 200).toFixed(1)} 🥙`;
     return fmtTry(tryVal);
   };
 
   const cycleCurrency = () =>
-    setCurrency((c) => (c === 'TRY' ? 'USD' : c === 'USD' ? 'GOLD' : 'TRY'));
+    setCurrency((c) => (c === 'TRY' ? 'USD' : c === 'USD' ? 'GOLD' : c === 'GOLD' ? 'DONER' : 'TRY'));
 
   const handleSearchOrUrl = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -845,6 +856,14 @@ export default function App() {
   }, [displayedList, currentUser, ownerFilter]);
 
   const waveInfo = selected ? inditexWaveHint(selected) : null;
+
+  const publicListMatch =
+    typeof window !== 'undefined'
+      ? window.location.pathname.match(/^\/liste\/([A-Za-z0-9_-]+)/)
+      : null;
+  if (publicListMatch) {
+    return <PublicListView code={publicListMatch[1]} />;
+  }
 
   if (!authChecked) {
     return (
@@ -1142,11 +1161,11 @@ export default function App() {
 
             <button
               onClick={cycleCurrency}
-              title="TL / USD / Gram Altın geçişi"
-              className="hidden sm:inline-flex px-3.5 py-2 rounded-full font-mono-num text-xs font-semibold cursor-pointer transition"
+              title="TL / USD / Gram Altın / Hatay Döneri geçişi"
+              className="inline-flex px-2.5 sm:px-3.5 py-2 rounded-full font-mono-num text-[11px] sm:text-xs font-semibold cursor-pointer transition"
               style={{ background: 'var(--surface-2)', border: '1px solid var(--border)' }}
             >
-              {currency === 'GOLD' ? 'ALTIN' : currency}
+              {currency === 'GOLD' ? 'ALTIN' : currency === 'DONER' ? '🥙 DÖNER' : currency}
             </button>
 
             {/* User Profile & Admin Invites */}
@@ -1168,12 +1187,13 @@ export default function App() {
               >
                 <Users className="w-3.5 h-3.5" style={{ color: 'var(--accent)' }} />
                 <span>{currentUser.display_name}</span>
+                {badges.length > 0 && <span title={badges.join(', ')}>{badges[0].split(' ')[0]}</span>}
               </button>
 
               {showProfileMenu && (
                 <div
                   onMouseDown={(e) => e.stopPropagation()}
-                  className="absolute right-0 top-12 w-80 p-4 rounded-2xl glass-card shadow-2xl z-50 space-y-3"
+                  className="absolute right-0 top-12 w-80 max-w-[92vw] p-4 rounded-2xl glass-card shadow-2xl z-50 space-y-3"
                   style={{ background: 'var(--surface-solid)', border: '1px solid var(--border)' }}
                 >
                   <div className="flex items-center justify-between">
@@ -1195,6 +1215,19 @@ export default function App() {
                       Çıkış Yap
                     </button>
                   </div>
+                  {badges.length > 0 && (
+                    <div className="flex flex-wrap gap-1.5 pt-1">
+                      {badges.map((b, i) => (
+                        <span
+                          key={i}
+                          className="px-2.5 py-0.5 rounded-full text-[10px] font-bold"
+                          style={{ background: 'color-mix(in srgb, var(--accent) 18%, transparent)', color: 'var(--accent)' }}
+                        >
+                          {b}
+                        </span>
+                      ))}
+                    </div>
+                  )}
 
                   {currentUser.role === 'admin' && (
                     <div className="pt-2 space-y-2" style={{ borderTop: '1px solid var(--border)' }}>
@@ -1298,17 +1331,19 @@ export default function App() {
               transition={{ type: 'spring', stiffness: 320, damping: 28 }}
               className="font-editorial text-4xl sm:text-5xl leading-none"
             >
-              {activeTab === 'discover' && 'Keşfet — Gerçek İndirim Akışı'}
+              {activeTab === 'discover' && 'Keşfet — Süper Fırsat & Aktüel Akışı'}
               {activeTab === 'stage' && `Sahne — ${userCity} Etkinlik & Konser Radarı`}
-              {activeTab === 'gallery' && 'Koleksiyon & Lookbook'}
+              {activeTab === 'gallery' && 'Koleksiyon & İstek Listem'}
               {activeTab === 'radar' && 'Canlı Fırsat Radarı'}
+              {activeTab === 'group' && 'Grup — Paylaşım, Anket & Sürpriz Listeler'}
+              {activeTab === 'games' && 'Oyun Salonu — Aylık 100 ₺ Ödüllü'}
               {activeTab === 'shared' && 'Metehan × İlayda Ortak Pano'}
               {activeTab === 'moodboard' && 'Kombin & Ev Moodboard'}
               {activeTab === 'orders' && 'Aldıklarım & Garanti/Kargo'}
             </motion.h1>
             <p className="text-xs mt-2" style={{ color: 'var(--muted)' }}>
               {activeTab === 'discover' &&
-                `${discoverItems.length} doğrulanmış canlı düşüş • Anti-çöp filtreli, sahte bindirimden arındırılmış fırsatlar.`}
+                `Telegram indirim kanalları, BİM/A101/ŞOK aktüel katalogları, DonanımHaber ve ${discoverItems.length} doğrulanmış canlı düşüş.`}
               {activeTab === 'stage' &&
                 `${events.length} canlı etkinlik (${userCity}) • Şehrini Ayarlar’dan değiştirebilirsin.`}
               {activeTab === 'gallery' &&
@@ -1317,6 +1352,10 @@ export default function App() {
                 }`}
               {activeTab === 'radar' &&
                 'Gerçek dip yapanlar, stoğa dönen bedenler ve 2. El Sniper (Sahibinden / Dolap / Letgo) kelepir ilan radarı.'}
+              {activeTab === 'group' &&
+                'Sürprizli hediye listesi linki oluştur, gruba fırsat pasla veya A mı B mi anketi aç.'}
+              {activeTab === 'games' &&
+                'Hayye Sepet Avı’nda ayın en yüksek puanını yap, 100 ₺ ödülü kap; ayrıca Günün Fiyat Tahmini’nde kâhinliğini test et.'}
               {activeTab === 'shared' &&
                 'İkiniz de telefondan/PC’den tek dokunuşla Al / Bekle / Pas oyu verin; bütçe çubuğu canlı güncellenir.'}
               {activeTab === 'moodboard' &&
@@ -1826,8 +1865,15 @@ export default function App() {
               </div>
             )}
           </div>
+        ) : activeTab === 'group' ? (
+          <GroupHub folders={folders} onToast={notify} onProductAdded={loadAll} />
+        ) : activeTab === 'games' ? (
+          <GamesHub isAdmin={currentUser.role === 'admin'} onToast={notify} />
         ) : activeTab === 'discover' ? (
           <div className="space-y-6">
+            {/* Süper Keşfet: Telegram + Aktüel + DonanımHaber */}
+            <SuperDiscover isAdmin={currentUser.role === 'admin'} onToast={notify} onProductAdded={loadAll} />
+
             {/* Price Range + Keyword Live Filter & Market Search */}
             <form
               onSubmit={handleDiscoverRangeSearch}
@@ -2218,6 +2264,17 @@ export default function App() {
                           🎁 Hediye İpucu
                         </span>
                       )}
+                      {p.wish_tag && (
+                        <span className="px-2.5 py-1 rounded-full text-[10px] font-bold bg-violet-500/85 text-white shadow">
+                          {p.wish_tag === 'must'
+                            ? '🔥 Çok İstiyorum'
+                            : p.wish_tag === 'gift'
+                            ? '🎁 Hediye Fikri'
+                            : p.wish_tag === 'maybe'
+                            ? '🤔 Kararsızım'
+                            : p.wish_tag}
+                        </span>
+                      )}
                       {p.last_scrape_status && p.last_scrape_status !== 'ok' && (
                         <span className="px-2 py-0.5 rounded-full text-[10px] font-medium bg-amber-500/30 text-amber-200 border border-amber-400/40 backdrop-blur-md">
                           {p.last_scrape_status === 'waiting_brave'
@@ -2414,6 +2471,8 @@ export default function App() {
               { id: 'stage', label: 'Sahne', icon: Ticket, badge: radarEventCount },
               { id: 'gallery', label: 'Galeri', icon: LayoutGrid, badge: 0 },
               { id: 'radar', label: 'Radar', icon: Flame, badge: radarProducts.length },
+              { id: 'group', label: 'Grup', icon: Share2, badge: 0 },
+              { id: 'games', label: 'Oyun', icon: Gamepad2, badge: 0 },
               ...(hasPartner ? [{ id: 'shared' as DockTab, label: 'Ortak', icon: Users, badge: 0 }] : []),
               { id: 'moodboard', label: 'Moodboard', icon: Layers, badge: 0 },
               { id: 'orders', label: 'Sipariş', icon: Package, badge: purchasedProducts.length },
@@ -2471,7 +2530,7 @@ export default function App() {
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
-            className="fixed inset-0 z-50 bg-black/75 backdrop-blur-md flex items-center justify-center p-4 sm:p-6"
+            className="fixed inset-0 z-50 bg-black/75 backdrop-blur-md flex items-end sm:items-center justify-center p-0 sm:p-6"
             onClick={() => setSelectedId(null)}
           >
             <motion.div
@@ -2479,7 +2538,7 @@ export default function App() {
               animate={{ opacity: 1, scale: 1, y: 0 }}
               exit={{ opacity: 0, scale: 0.95, y: 14 }}
               transition={{ type: 'spring', stiffness: 360, damping: 30 }}
-              className="w-full max-w-5xl max-h-[90vh] glass-card rounded-3xl overflow-hidden shadow-2xl flex flex-col"
+              className="w-full max-w-5xl h-[92dvh] sm:h-auto sm:max-h-[90vh] glass-card rounded-t-3xl sm:rounded-3xl overflow-hidden shadow-2xl flex flex-col"
               style={{
                 background: `radial-gradient(circle at 18% 0%, ${modalAmbientGlow}, transparent 52%), var(--surface-solid)`,
               }}
@@ -2590,6 +2649,64 @@ export default function App() {
                       </div>
                     </div>
                   )}
+
+                  {/* İstek Listesi Etiketi & Kişisel Not */}
+                  <div className="p-4 rounded-2xl space-y-2.5" style={{ background: 'var(--surface-2)', border: '1px solid var(--border)' }}>
+                    <div className="text-xs font-semibold flex items-center gap-1.5">
+                      <Sparkles className="w-3.5 h-3.5" style={{ color: 'var(--accent)' }} />
+                      İstek Listesi Önceliği & Notum
+                    </div>
+                    <div className="flex flex-wrap gap-1.5">
+                      {[
+                        { id: 'must', label: '🔥 Çok İstiyorum' },
+                        { id: 'gift', label: '🎁 Hediye Fikri' },
+                        { id: 'maybe', label: '🤔 Kararsızım' },
+                      ].map((t) => {
+                        const act = selected.wish_tag === t.id;
+                        return (
+                          <button
+                            key={t.id}
+                            type="button"
+                            onClick={async () => {
+                              const nextTag = act ? '' : t.id;
+                              await api.updateProductWish(selected.id, nextTag, personalNoteInput);
+                              await loadAll();
+                              notify(nextTag ? `Etiket güncellendi: ${t.label}` : 'Etiket kaldırıldı.');
+                            }}
+                            className="px-3 py-1.5 rounded-full text-[11px] font-semibold cursor-pointer transition"
+                            style={{
+                              background: act ? 'var(--accent)' : 'var(--bg)',
+                              color: act ? 'var(--accent-ink)' : 'var(--muted)',
+                              border: `1px solid ${act ? 'var(--accent)' : 'var(--border)'}`,
+                            }}
+                          >
+                            {t.label}
+                          </button>
+                        );
+                      })}
+                    </div>
+                    <div className="flex gap-2">
+                      <input
+                        value={personalNoteInput}
+                        onChange={(e) => setPersonalNoteInput(e.target.value)}
+                        placeholder="Kişisel not (örn. Siyah 42 numara, maaş günü alacağım)..."
+                        className="flex-1 rounded-xl px-3 py-1.5 text-xs focus:outline-none"
+                        style={{ background: 'var(--bg)', border: '1px solid var(--border)', color: 'var(--ink)' }}
+                      />
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          await api.updateProductWish(selected.id, selected.wish_tag || '', personalNoteInput);
+                          await loadAll();
+                          notify('Kişisel not kaydedildi.');
+                        }}
+                        className="px-3 py-1.5 rounded-xl text-xs font-semibold cursor-pointer"
+                        style={{ background: 'var(--ink)', color: 'var(--bg)' }}
+                      >
+                        Kaydet
+                      </button>
+                    </div>
+                  </div>
 
                   {/* Voting (Partner Shared vs Solo Personal) */}
                   <div className="p-4 rounded-2xl space-y-3" style={{ background: 'var(--surface-2)', border: '1px solid var(--border)' }}>

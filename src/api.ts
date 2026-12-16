@@ -101,6 +101,53 @@ export const api = {
   deleteInvite: (code: string) =>
     httpJson<void>(`/api/auth/invites/${encodeURIComponent(code)}`, { method: 'DELETE' }),
 
+  // Faz A & B Extras
+  updateProductWish: (productId: number, wish_tag: string, personal_note: string) =>
+    httpJson<{ ok: boolean }>(`/api/products/${productId}/wish`, {
+      method: 'POST',
+      body: JSON.stringify({ wish_tag, personal_note }),
+    }),
+  getSharedLists: () => httpJson<any[]>('/api/lists'),
+  createSharedList: (title: string, folder_id?: number | null) =>
+    httpJson<{ code: string; url: string }>('/api/lists', {
+      method: 'POST',
+      body: JSON.stringify({ title, folder_id: folder_id ?? null }),
+    }),
+  deleteSharedList: (code: string) =>
+    httpJson<void>(`/api/lists/${encodeURIComponent(code)}`, { method: 'DELETE' }),
+  getPublicList: (code: string) => httpJson<any>(`/api/public/list/${encodeURIComponent(code)}`),
+  claimPublicListItem: (code: string, product_id: number, claimer_name: string) =>
+    httpJson<{ ok: boolean }>(`/api/public/list/${encodeURIComponent(code)}/claim`, {
+      method: 'POST',
+      body: JSON.stringify({ product_id, claimer_name }),
+    }),
+  getGroupDeals: () => httpJson<any[]>('/api/group/deals'),
+  postGroupDeal: (deal: { title: string; price_try: number; image_url?: string; url?: string; store_name?: string; note?: string }) =>
+    httpJson<{ id: number }>('/api/group/deals', { method: 'POST', body: JSON.stringify(deal) }),
+  deleteGroupDeal: (id: number) => httpJson<void>(`/api/group/deals/${id}`, { method: 'DELETE' }),
+  getGroupPolls: () => httpJson<any[]>('/api/group/polls'),
+  createGroupPoll: (poll: { question: string; option_a: string; option_b: string }) =>
+    httpJson<{ id: number }>('/api/group/polls', { method: 'POST', body: JSON.stringify(poll) }),
+  voteGroupPoll: (pollId: number, choice: 'A' | 'B') =>
+    httpJson<{ ok: boolean }>(`/api/group/polls/${pollId}/vote`, { method: 'POST', body: JSON.stringify({ choice }) }),
+  startGame: () => httpJson<{ token: string }>('/api/game/start', { method: 'POST' }),
+  submitGameScore: (token: string, score: number) =>
+    httpJson<{ ok: boolean; score: number }>('/api/game/score', { method: 'POST', body: JSON.stringify({ token, score }) }),
+  getGameLeaderboard: () => httpJson<any>('/api/game/leaderboard'),
+  sendMonthlyGameReport: () => httpJson<any>('/api/game/send-monthly-report', { method: 'POST' }),
+  getDailyGuess: () => httpJson<any>('/api/daily-guess'),
+  submitDailyGuess: (guess_try: number) =>
+    httpJson<any>('/api/daily-guess', { method: 'POST', body: JSON.stringify({ guess_try }) }),
+  getBadges: () => httpJson<{ badges: string[] }>('/api/badges'),
+  getTelegramChannels: () => httpJson<any[]>('/api/telegram/channels'),
+  addTelegramChannel: (username: string, label: string) =>
+    httpJson<any>('/api/telegram/channels', { method: 'POST', body: JSON.stringify({ username, label }) }),
+  deleteTelegramChannel: (username: string) =>
+    httpJson<void>(`/api/telegram/channels/${encodeURIComponent(username)}`, { method: 'DELETE' }),
+  getTelegramDeals: () => httpJson<any[]>('/api/telegram/deals'),
+  getAktuelCatalogs: () => httpJson<any[]>('/api/aktuel'),
+  getDonanimHaberDeals: () => httpJson<any[]>('/api/dh-deals'),
+
   getMarketRates: () => httpJson<MarketRates>('/api/rates'),
   getHealthStatus: () => httpJson<HealthStatus>('/api/health-status'),
 

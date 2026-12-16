@@ -18,5 +18,5 @@ binding = "DB"
 database_name = "hayye-market-db"
 database_id = "73ba1d40-e496-4912-963c-48e7c4eeae51"
 
-# [triggers]
-# crons = ["*/30 * * * *"]
+[triggers]
+crons = ["*/30 * * * *"]
