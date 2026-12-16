@@ -406,4 +406,49 @@ export const api = {
 
   resetSiteSessions: () =>
     isTauri() ? invoke<void>('reset_site_sessions') : Promise.resolve(),
+
+  // v6.0.0 — Kasa & Piyasa, Portföy, Piyasa İddiası, Abonelik, Kargo, Profil/Durum Duvarı, En İyi Av
+  getLiveFinance: () => httpJson<any>('/api/finance/live'),
+  getPortfolio: () => httpJson<any>('/api/portfolio'),
+  addPortfolioHolding: (payload: {
+    asset_code: string;
+    asset_name: string;
+    quantity: number;
+    avg_cost_try: number;
+    note?: string;
+  }) => httpJson<{ ok: boolean }>('/api/portfolio', { method: 'POST', body: JSON.stringify(payload) }),
+  deletePortfolioHolding: (id: number) => httpJson<{ ok: boolean }>(`/api/portfolio/${id}`, { method: 'DELETE' }),
+
+  getMarketPredictions: () => httpJson<any>('/api/market-predictions'),
+  voteMarketPrediction: (asset_code: string, direction: 'up' | 'down') =>
+    httpJson<{ ok: boolean }>('/api/market-predictions', {
+      method: 'POST',
+      body: JSON.stringify({ asset_code, direction }),
+    }),
+
+  getSubscriptions: () => httpJson<any>('/api/subscriptions'),
+  addSubscription: (payload: {
+    name: string;
+    category: string;
+    amount_try: number;
+    billing_cycle: 'monthly' | 'yearly';
+    billing_day: number;
+    card_name?: string;
+    note?: string;
+  }) => httpJson<{ ok: boolean }>('/api/subscriptions', { method: 'POST', body: JSON.stringify(payload) }),
+  deleteSubscription: (id: number) => httpJson<{ ok: boolean }>(`/api/subscriptions/${id}`, { method: 'DELETE' }),
+
+  getCargoList: () => httpJson<any[]>('/api/cargo'),
+  addCargo: (payload: { carrier: string; tracking_no: string; label?: string }) =>
+    httpJson<any>('/api/cargo', { method: 'POST', body: JSON.stringify(payload) }),
+  refreshCargo: (id: number) => httpJson<any>(`/api/cargo/${id}/refresh`, { method: 'POST' }),
+  updateCargoStatus: (id: number, status: string) =>
+    httpJson<{ ok: boolean }>(`/api/cargo/${id}/status`, { method: 'POST', body: JSON.stringify({ status }) }),
+  deleteCargo: (id: number) => httpJson<{ ok: boolean }>(`/api/cargo/${id}`, { method: 'DELETE' }),
+
+  getProfileWall: () => httpJson<any[]>('/api/profile/wall'),
+  updateProfile: (payload: { avatar_data?: string; status_text?: string; display_name?: string }) =>
+    httpJson<{ ok: boolean }>('/api/profile/update', { method: 'POST', body: JSON.stringify(payload) }),
+  voteGroupDeal: (dealId: number) =>
+    httpJson<{ ok: boolean; voted: boolean }>(`/api/group/deals/${dealId}/vote`, { method: 'POST' }),
 };

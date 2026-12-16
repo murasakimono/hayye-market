@@ -4,8 +4,10 @@ import {
   Bell,
   Bot,
   Calendar,
+  Camera,
   Check,
   Clock,
+  Coins,
   Compass,
   CreditCard,
   ExternalLink,
@@ -44,7 +46,9 @@ import { GamesHub } from './components/GamesHub';
 import { GroupHub } from './components/GroupHub';
 import { GuideModal } from './components/GuideModal';
 import { PublicListView } from './components/PublicListView';
+import { ScreenshotFinderModal } from './components/ScreenshotFinderModal';
 import { SuperDiscover } from './components/SuperDiscover';
+import { VaultFinanceHub } from './components/VaultFinanceHub';
 import { extractAmbientColor } from './colorExtract';
 import { CommandPalette, PaletteIcons } from './components/CommandPalette';
 import { OdometerPrice } from './components/OdometerPrice';
@@ -75,7 +79,7 @@ import {
   fmtUsd,
 } from './types';
 
-type DockTab = 'discover' | 'stage' | 'gallery' | 'radar' | 'group' | 'games' | 'shared' | 'moodboard' | 'orders';
+type DockTab = 'discover' | 'stage' | 'gallery' | 'radar' | 'kasa' | 'group' | 'games' | 'shared' | 'moodboard' | 'orders';
 type DiscoverCategory = 'all' | 'personal' | 'flash' | 'tech' | 'fashion' | 'cosmetics' | 'home';
 type StageCategory = 'all' | 'radar' | 'konser' | 'tiyatro' | 'standup' | 'tickets';
 type CurrencyMode = 'TRY' | 'USD' | 'GOLD' | 'DONER';
@@ -201,6 +205,7 @@ export default function App() {
   const [userCity, setUserCity] = useState<string>('İstanbul');
   const [badges, setBadges] = useState<string[]>([]);
   const [personalNoteInput, setPersonalNoteInput] = useState('');
+  const [showScreenshotFinder, setShowScreenshotFinder] = useState(false);
   const [showGuide, setShowGuide] = useState<boolean>(() => {
     try {
       return !localStorage.getItem('hayye_guide_seen');
@@ -966,13 +971,22 @@ export default function App() {
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
                 placeholder="Ürün ara (Zara, Flaw, RTX 5070, Dyson...) veya link yapıştır  ⌘K"
-                className="w-full rounded-full pl-11 pr-28 py-2.5 text-sm focus:outline-none transition"
+                className="w-full rounded-full pl-11 pr-36 py-2.5 text-sm focus:outline-none transition"
                 style={{
                   background: 'var(--surface-2)',
                   border: '1px solid var(--border)',
                   color: 'var(--ink)',
                 }}
               />
+              <button
+                type="button"
+                onClick={() => setShowScreenshotFinder(true)}
+                title="Ekran görüntüsünden ürün bul / ekle"
+                className="absolute right-[72px] p-1.5 rounded-full cursor-pointer transition hover:bg-white/10"
+                style={{ color: 'var(--accent)' }}
+              >
+                <Camera className="w-4 h-4" />
+              </button>
               <motion.button
                 whileTap={{ scale: 0.95 }}
                 type="submit"
@@ -1335,7 +1349,8 @@ export default function App() {
               {activeTab === 'stage' && `Sahne — ${userCity} Etkinlik & Konser Radarı`}
               {activeTab === 'gallery' && 'Koleksiyon & İstek Listem'}
               {activeTab === 'radar' && 'Canlı Fırsat Radarı'}
-              {activeTab === 'group' && 'Grup — Paylaşım, Anket & Sürpriz Listeler'}
+              {activeTab === 'kasa' && 'Kasa — Piyasa, Portföy, Abonelik & Kargo'}
+              {activeTab === 'group' && 'Grup — Durum Duvarı, En İyi Av & Sürpriz Listeler'}
               {activeTab === 'games' && 'Oyun Salonu — Aylık 100 ₺ Ödüllü'}
               {activeTab === 'shared' && 'Metehan × İlayda Ortak Pano'}
               {activeTab === 'moodboard' && 'Kombin & Ev Moodboard'}
@@ -1352,6 +1367,8 @@ export default function App() {
                 }`}
               {activeTab === 'radar' &&
                 'Gerçek dip yapanlar, stoğa dönen bedenler ve 2. El Sniper (Sahibinden / Dolap / Letgo) kelepir ilan radarı.'}
+              {activeTab === 'kasa' &&
+                'Canlı Altın/Gümüş/Döviz/Kripto, kişisel portföyün, Günün Piyasa İddiası, Abonelik Bekçisi ve Kargo Merkezi.'}
               {activeTab === 'group' &&
                 'Sürprizli hediye listesi linki oluştur, gruba fırsat pasla veya A mı B mi anketi aç.'}
               {activeTab === 'games' &&
@@ -1865,6 +1882,8 @@ export default function App() {
               </div>
             )}
           </div>
+        ) : activeTab === 'kasa' ? (
+          <VaultFinanceHub onToast={notify} />
         ) : activeTab === 'group' ? (
           <GroupHub folders={folders} onToast={notify} onProductAdded={loadAll} />
         ) : activeTab === 'games' ? (
@@ -2471,6 +2490,7 @@ export default function App() {
               { id: 'stage', label: 'Sahne', icon: Ticket, badge: radarEventCount },
               { id: 'gallery', label: 'Galeri', icon: LayoutGrid, badge: 0 },
               { id: 'radar', label: 'Radar', icon: Flame, badge: radarProducts.length },
+              { id: 'kasa', label: 'Kasa', icon: Coins, badge: 0 },
               { id: 'group', label: 'Grup', icon: Share2, badge: 0 },
               { id: 'games', label: 'Oyun', icon: Gamepad2, badge: 0 },
               ...(hasPartner ? [{ id: 'shared' as DockTab, label: 'Ortak', icon: Users, badge: 0 }] : []),
@@ -3441,16 +3461,34 @@ export default function App() {
               { id: 'gal', label: 'Koleksiyon & Lookbook', icon: <PaletteIcons.LayoutGrid className="w-4 h-4" />, run: () => setActiveTab('gallery') },
               { id: 'shr', label: 'Metehan × İlayda Ortak Pano', icon: <PaletteIcons.Users className="w-4 h-4" />, run: () => setActiveTab('shared') },
               { id: 'mb', label: 'Kombin & Ev Moodboard', icon: <PaletteIcons.Layers className="w-4 h-4" />, run: () => setActiveTab('moodboard') },
-              { id: 'ord', label: 'Siparişler & 14 Gün İade Koruması', icon: <PaletteIcons.Package className="w-4 h-4" />, run: () => setActiveTab('orders') },
+              { id: 'kasa', label: 'Kasa — Altın, Portföy, Abonelik & Kargo', icon: <Coins className="w-4 h-4" />, run: () => setActiveTab('kasa') },
+              { id: 'ord', label: 'Aldıklarım & Garanti/Kargo', icon: <PaletteIcons.Package className="w-4 h-4" />, run: () => setActiveTab('orders') },
               { id: 'sec', label: showSecretOnly ? 'Gizli Hediye Filtresini Kapat' : 'Gizli Sürpriz Hediye Kasasını Aç', hint: 'İlayda göremez', icon: <PaletteIcons.Gift className="w-4 h-4" />, run: () => { setShowSecretOnly((v) => !v); setActiveTab('gallery'); } },
               { id: 'hud', label: 'Mini Acrylic HUD Penceresini Aç / Kapat', hint: 'Her zaman üstte', icon: <PaletteIcons.Monitor className="w-4 h-4" />, run: () => { api.toggleMiniHud().catch(() => {}); } },
               { id: 'snap', label: 'Tüm Fiyatları Dondur (Sezon Snapshot)', icon: <PaletteIcons.Camera className="w-4 h-4" />, run: handleSnapshotAll },
               { id: 'snd', label: soundOn ? 'UI Mikro Seslerini Kapat' : 'UI Mikro Seslerini Aç', icon: soundOn ? <PaletteIcons.VolumeX className="w-4 h-4" /> : <PaletteIcons.Volume2 className="w-4 h-4" />, run: () => { const n = !soundOn; setSoundOn(n); sound.enabled = n; } },
-              { id: 'set', label: 'Ayarlar, 5 Tema & Cloudflare Tüneli', icon: <PaletteIcons.Settings className="w-4 h-4" />, run: () => setShowSettings(true) },
+              { id: 'set', label: 'Ayarlar & 5 Tema', icon: <PaletteIcons.Settings className="w-4 h-4" />, run: () => setShowSettings(true) },
             ]}
           />
         )}
       </AnimatePresence>
+
+      <ScreenshotFinderModal
+        open={showScreenshotFinder}
+        onClose={() => setShowScreenshotFinder(false)}
+        onSearchQuery={(q) => {
+          setQuery(q);
+          setShowCandidates(true);
+          setSearching(true);
+          api
+            .searchLiveTr(q)
+            .then(setCandidates)
+            .catch(() => {})
+            .finally(() => setSearching(false));
+        }}
+        onProductAdded={loadAll}
+        onToast={notify}
+      />
 
       <AnimatePresence>
         {toast && (

@@ -308,10 +308,25 @@ export async function handleAuthedExtras(request, env, path, method, activeUser,
     return json({ ok: true });
   }
 
-  // 3. Gruba Pasla (shared group deals)
+  // 3. Gruba Pasla (shared group deals + Aylık En İyi Av oyları)
   if (method === "GET" && path === "/api/group/deals") {
-    const rows = (await env.DB.prepare("SELECT * FROM group_deals ORDER BY id DESC LIMIT 40").all()).results || [];
-    return json(rows);
+    const [dRes, vRes, uRes] = await Promise.all([
+      env.DB.prepare("SELECT * FROM group_deals ORDER BY id DESC LIMIT 40").all(),
+      env.DB.prepare("SELECT deal_id, user_id FROM group_deal_votes").all(),
+      env.DB.prepare("SELECT id, avatar_data FROM users").all(),
+    ]);
+    const votes = vRes.results || [];
+    const avMap = new Map((uRes.results || []).map((u) => [u.id, u.avatar_data || ""]));
+    const enriched = (dRes.results || []).map((d) => {
+      const dv = votes.filter((v) => v.deal_id === d.id);
+      return {
+        ...d,
+        votes_count: dv.length,
+        voted_by_me: dv.some((v) => v.user_id === activeUser.id),
+        author_avatar: avMap.get(d.user_id) || "",
+      };
+    });
+    return json(enriched);
   }
   if (method === "POST" && path === "/api/group/deals") {
     const b = await request.json();

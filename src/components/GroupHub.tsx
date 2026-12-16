@@ -13,6 +13,9 @@ export const GroupHub: React.FC<Props> = ({ folders, onToast, onProductAdded }) 
   const [deals, setDeals] = useState<any[]>([]);
   const [polls, setPolls] = useState<any[]>([]);
   const [lists, setLists] = useState<any[]>([]);
+  const [wall, setWall] = useState<any[]>([]);
+  const [myStatus, setMyStatus] = useState('');
+  const [savingProfile, setSavingProfile] = useState(false);
 
   // New group deal form
   const [dealTitle, setDealTitle] = useState('');
@@ -33,6 +36,37 @@ export const GroupHub: React.FC<Props> = ({ folders, onToast, onProductAdded }) 
     api.getGroupDeals().then(setDeals).catch(() => {});
     api.getGroupPolls().then(setPolls).catch(() => {});
     api.getSharedLists().then(setLists).catch(() => {});
+    api.getProfileWall().then(setWall).catch(() => {});
+  };
+
+  const handleAvatarUpload = (file: File) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const img = new Image();
+      img.onload = async () => {
+        const canvas = document.createElement('canvas');
+        const size = 128;
+        canvas.width = size;
+        canvas.height = size;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) return;
+        const min = Math.min(img.width, img.height);
+        const sx = (img.width - min) / 2;
+        const sy = (img.height - min) / 2;
+        ctx.drawImage(img, sx, sy, min, min, 0, 0, size, size);
+        const dataUrl = canvas.toDataURL('image/jpeg', 0.78);
+        setSavingProfile(true);
+        try {
+          await api.updateProfile({ avatar_data: dataUrl });
+          onToast('Profil fotoğrafın güncellendi!');
+          load();
+        } finally {
+          setSavingProfile(false);
+        }
+      };
+      img.src = String(reader.result || '');
+    };
+    reader.readAsDataURL(file);
   };
 
   useEffect(() => {
@@ -41,6 +75,102 @@ export const GroupHub: React.FC<Props> = ({ folders, onToast, onProductAdded }) 
 
   return (
     <div className="space-y-6">
+      {/* 0. Grup Durum Duvarı & Profil Ayarı (Avatar + Durum Balonu) */}
+      <div className="rounded-3xl glass-card p-5 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <div className="text-sm font-bold flex items-center gap-2">
+              💬 Grup Durum Duvarı & Profilin
+            </div>
+            <div className="text-[11px]" style={{ color: 'var(--muted)' }}>
+              Kısa durum balonu bırak, profil fotoğrafını (PP) ayarla.
+            </div>
+          </div>
+          <label
+            className="px-3 py-1.5 rounded-full text-xs font-semibold cursor-pointer"
+            style={{ background: 'var(--surface-2)', border: '1px solid var(--border)' }}
+          >
+            {savingProfile ? 'Yükleniyor...' : '📷 Profil Fotoğrafı (PP) Seç'}
+            <input
+              type="file"
+              accept="image/*"
+              className="hidden"
+              onChange={(e) => {
+                const f = e.target.files?.[0];
+                if (f) handleAvatarUpload(f);
+              }}
+            />
+          </label>
+        </div>
+
+        <form
+          onSubmit={async (e) => {
+            e.preventDefault();
+            setSavingProfile(true);
+            try {
+              await api.updateProfile({ status_text: myStatus.trim() });
+              setMyStatus('');
+              onToast('Durum balonun güncellendi!');
+              load();
+            } finally {
+              setSavingProfile(false);
+            }
+          }}
+          className="flex gap-2"
+        >
+          <input
+            value={myStatus}
+            onChange={(e) => setMyStatus(e.target.value)}
+            placeholder="Kısa durum yaz (örn. Kadıköy’de kahvedeyim, İndirim arıyorum, Nöbetteyim)..."
+            maxLength={80}
+            className="flex-1 px-3.5 py-2 rounded-full text-xs focus:outline-none"
+            style={{ background: 'var(--bg)', border: '1px solid var(--border)', color: 'var(--ink)' }}
+          />
+          <button
+            type="submit"
+            disabled={savingProfile}
+            className="px-4 py-2 rounded-full text-xs font-bold cursor-pointer"
+            style={{ background: 'var(--accent)', color: 'var(--accent-ink)' }}
+          >
+            Paylaş
+          </button>
+        </form>
+
+        {wall.length > 0 && (
+          <div className="flex gap-2.5 overflow-x-auto no-scrollbar pb-1">
+            {wall.map((u: any) => (
+              <div
+                key={u.id}
+                className="shrink-0 w-44 p-3 rounded-2xl space-y-1.5"
+                style={{ background: 'var(--surface-2)', border: '1px solid var(--border)' }}
+              >
+                <div className="flex items-center gap-2">
+                  {u.avatar_data ? (
+                    <img src={u.avatar_data} alt="" className="w-8 h-8 rounded-full object-cover shrink-0 border border-white/15" />
+                  ) : (
+                    <div
+                      className="w-8 h-8 rounded-full flex items-center justify-center text-xs font-bold shrink-0"
+                      style={{ background: 'color-mix(in srgb, var(--accent) 22%, transparent)', color: 'var(--accent)' }}
+                    >
+                      {String(u.display_name || '?')[0].toUpperCase()}
+                    </div>
+                  )}
+                  <div className="min-w-0">
+                    <div className="text-xs font-bold truncate">{u.display_name}</div>
+                    <div className="text-[10px] truncate" style={{ color: 'var(--muted)' }}>
+                      @{u.username}
+                    </div>
+                  </div>
+                </div>
+                <div className="text-[11px] leading-snug" style={{ color: u.status_text ? 'var(--ink)' : 'var(--muted)' }}>
+                  {u.status_text ? `“${u.status_text}”` : 'Henüz durum yok'}
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+
       {/* 1. Paylaşılabilir Sürprizli İstek Listesi */}
       <div className="rounded-3xl glass-card p-5 space-y-3">
         <div className="flex items-center gap-2 text-sm font-semibold">
@@ -220,6 +350,22 @@ export const GroupHub: React.FC<Props> = ({ folders, onToast, onProductAdded }) 
                         {fmtTry(d.price_try)}
                       </span>
                     )}
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        await api.voteGroupDeal(d.id);
+                        load();
+                      }}
+                      title="Aylık En İyi Av Yarışması için oyla"
+                      className="px-2.5 py-1 rounded-lg text-[11px] font-bold cursor-pointer flex items-center gap-1"
+                      style={{
+                        background: d.voted_by_me ? 'rgba(245,158,11,0.28)' : 'var(--bg)',
+                        color: d.voted_by_me ? '#FCD34D' : 'var(--muted)',
+                        border: `1px solid ${d.voted_by_me ? '#F59E0B' : 'var(--border)'}`,
+                      }}
+                    >
+                      🔥 {d.votes_count || 0}
+                    </button>
                     {d.url && (
                       <button
                         type="button"

@@ -10,21 +10,28 @@ interface Props {
 }
 
 export const SuperDiscover: React.FC<Props> = ({ isAdmin, onToast, onProductAdded }) => {
-  const [sub, setSub] = useState<'telegram' | 'aktuel' | 'dh'>('telegram');
+  const [sub, setSub] = useState<'telegram' | 'flights' | 'aktuel' | 'dh'>('telegram');
   const [tgDeals, setTgDeals] = useState<any[]>([]);
   const [tgChannels, setTgChannels] = useState<any[]>([]);
   const [aktuel, setAktuel] = useState<any[]>([]);
   const [dhDeals, setDhDeals] = useState<any[]>([]);
   const [loading, setLoading] = useState(false);
 
+  // Flight Radar & Ticket Comparator
+  const [flightCity, setFlightCity] = useState('Tümü');
+  const [visaFreeOnly, setVisaFreeOnly] = useState(false);
+  const [tripFrom, setTripFrom] = useState('İstanbul');
+  const [tripTo, setTripTo] = useState('Antalya');
+  const [tripDate, setTripDate] = useState(() => new Date(Date.now() + 7 * 86400000).toISOString().slice(0, 10));
+
   // Admin add channel
   const [newCh, setNewCh] = useState('');
   const [newLabel, setNewLabel] = useState('');
 
-  const loadSub = async (target: 'telegram' | 'aktuel' | 'dh') => {
+  const loadSub = async (target: 'telegram' | 'flights' | 'aktuel' | 'dh') => {
     setLoading(true);
     try {
-      if (target === 'telegram') {
+      if (target === 'telegram' || target === 'flights') {
         const [d, ch] = await Promise.all([api.getTelegramDeals(), api.getTelegramChannels()]);
         setTgDeals(d);
         setTgChannels(ch);
@@ -46,7 +53,8 @@ export const SuperDiscover: React.FC<Props> = ({ isAdmin, onToast, onProductAdde
     <div className="space-y-4">
       <div className="flex flex-wrap items-center gap-2">
         {([
-          { id: 'telegram', label: '✈️ Telegram İndirimleri (Enes Özen+)', icon: Send },
+          { id: 'telegram', label: '📡 Telegram İndirimleri (7 Kanal)', icon: Send },
+          { id: 'flights', label: '✈️ Uçuş & Vizesiz Tatil Radarı', icon: Send },
           { id: 'aktuel', label: '🛒 BİM / A101 / ŞOK Aktüel', icon: Store },
           { id: 'dh', label: '🔥 DonanımHaber Sıcak Fırsatlar', icon: Flame },
         ] as const).map((t) => (
@@ -65,6 +73,138 @@ export const SuperDiscover: React.FC<Props> = ({ isAdmin, onToast, onProductAdde
           </button>
         ))}
       </div>
+
+      {/* Uçuş & Vizesiz Tatil Radarı + Hızlı Bilet Arama */}
+      {sub === 'flights' && (
+        <div className="space-y-4">
+          {/* Hızlı Uçak & Otobüs Bileti Karşılaştırıcı */}
+          <div className="p-4 rounded-3xl glass-card space-y-3">
+            <div className="text-xs font-bold">🎫 Hızlı Uçak & Otobüs Bileti Karşılaştır (Enuygun • Obilet • Turna • Skyscanner)</div>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+              <input
+                value={tripFrom}
+                onChange={(e) => setTripFrom(e.target.value)}
+                placeholder="Nereden (örn. İstanbul)"
+                className="px-3 py-2 rounded-xl text-xs"
+                style={{ background: 'var(--bg)', border: '1px solid var(--border)', color: 'var(--ink)' }}
+              />
+              <input
+                value={tripTo}
+                onChange={(e) => setTripTo(e.target.value)}
+                placeholder="Nereye (örn. Hatay, Antalya, Londra)"
+                className="px-3 py-2 rounded-xl text-xs"
+                style={{ background: 'var(--bg)', border: '1px solid var(--border)', color: 'var(--ink)' }}
+              />
+              <input
+                type="date"
+                value={tripDate}
+                onChange={(e) => setTripDate(e.target.value)}
+                className="px-3 py-2 rounded-xl text-xs"
+                style={{ background: 'var(--bg)', border: '1px solid var(--border)', color: 'var(--ink)' }}
+              />
+            </div>
+            <div className="flex flex-wrap gap-2">
+              {[
+                {
+                  label: '✈️ Enuygun Uçak',
+                  url: `https://www.enuygun.com/ucak-bileti/arama/?q=${encodeURIComponent(`${tripFrom} ${tripTo}`)}`,
+                },
+                {
+                  label: '🚌 Obilet Otobüs/Uçak',
+                  url: `https://www.obilet.com/otobus-bileti`,
+                },
+                {
+                  label: '✈️ Turna.com',
+                  url: `https://www.turna.com/ucak-bileti`,
+                },
+                {
+                  label: '🌍 Google Flights',
+                  url: `https://www.google.com/travel/flights?q=${encodeURIComponent(`Flights from ${tripFrom} to ${tripTo} on ${tripDate}`)}`,
+                },
+                {
+                  label: '🔎 Skyscanner',
+                  url: `https://www.skyscanner.com.tr/`,
+                },
+              ].map((s) => (
+                <button
+                  key={s.label}
+                  type="button"
+                  onClick={() => api.openExternal(s.url)}
+                  className="px-3 py-1.5 rounded-full text-[11px] font-semibold flex items-center gap-1 cursor-pointer"
+                  style={{ background: 'var(--surface-2)', border: '1px solid var(--border)' }}
+                >
+                  {s.label} <ExternalLink className="w-3 h-3" />
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {/* @ucuz_ucak Dip Fiyat & Vizesiz Akışı */}
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap gap-1.5">
+              {['Tümü', 'İstanbul', 'Antalya', 'İzmir', 'Ankara', 'Adana'].map((c) => (
+                <button
+                  key={c}
+                  type="button"
+                  onClick={() => setFlightCity(c)}
+                  className="px-3 py-1 rounded-full text-[11px] font-semibold cursor-pointer"
+                  style={{
+                    background: flightCity === c ? 'var(--ink)' : 'var(--surface-2)',
+                    color: flightCity === c ? 'var(--bg)' : 'var(--muted)',
+                  }}
+                >
+                  {c}
+                </button>
+              ))}
+            </div>
+            <button
+              type="button"
+              onClick={() => setVisaFreeOnly((v) => !v)}
+              className="px-3 py-1 rounded-full text-[11px] font-bold cursor-pointer"
+              style={{
+                background: visaFreeOnly ? 'rgba(16,185,129,0.25)' : 'var(--surface-2)',
+                color: visaFreeOnly ? '#6EE7B7' : 'var(--muted)',
+                border: `1px solid ${visaFreeOnly ? '#10B981' : 'var(--border)'}`,
+              }}
+            >
+              🟢 Sadece Vizesiz
+            </button>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
+            {tgDeals
+              .filter((d) => d.channel === 'ucuz_ucak')
+              .filter((d) => flightCity === 'Tümü' || String(d.title || '').toLowerCase().includes(flightCity.toLowerCase()))
+              .filter((d) => !visaFreeOnly || /vizesiz/i.test(String(d.title || '')))
+              .map((d) => (
+                <div key={d.id} className="p-4 rounded-2xl glass-card flex flex-col justify-between gap-2.5">
+                  <div className="space-y-1">
+                    <div className="flex items-center justify-between text-[10px]">
+                      <span className="px-2 py-0.5 rounded-full font-bold bg-sky-500/20 text-sky-300">✈️ @ucuz_ucak</span>
+                      {/vizesiz/i.test(String(d.title || '')) && (
+                        <span className="px-2 py-0.5 rounded-full font-bold bg-emerald-500/20 text-emerald-300">🟢 Vizesiz</span>
+                      )}
+                    </div>
+                    <div className="text-xs font-semibold leading-snug">{d.title}</div>
+                  </div>
+                  <div className="flex items-center justify-between pt-2" style={{ borderTop: '1px solid var(--border)' }}>
+                    <span className="font-mono-num text-sm font-bold" style={{ color: 'var(--accent)' }}>
+                      {d.price_try > 0 ? fmtTry(d.price_try) : 'Dip Fırsat'}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => api.openExternal(d.url || 'https://t.me/s/ucuz_ucak')}
+                      className="px-3 py-1 rounded-full text-[11px] font-semibold flex items-center gap-1 cursor-pointer"
+                      style={{ background: 'var(--ink)', color: 'var(--bg)' }}
+                    >
+                      İncele <ExternalLink className="w-3 h-3" />
+                    </button>
+                  </div>
+                </div>
+              ))}
+          </div>
+        </div>
+      )}
 
       {/* Telegram Channels */}
       {sub === 'telegram' && (

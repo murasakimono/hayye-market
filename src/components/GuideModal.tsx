@@ -125,6 +125,19 @@ export const GuideModal: React.FC<Props> = ({ open, onClose, role = 'user' }) =>
               </div>
             </div>
           )}
+
+          {/* Feature Tour — Tüm Özellikler */}
+          <div className="p-3.5 rounded-2xl space-y-2" style={{ background: 'var(--surface-2)', border: '1px solid var(--border)' }}>
+            <div className="font-semibold text-sm">🚀 Hayye Market’te Neler Var?</div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-[11px]" style={{ color: 'var(--muted)' }}>
+              <div><strong style={{ color: 'var(--ink)' }}>📡 Süper Keşfet:</strong> 7 Telegram kanalı (Enes Özen, DH, Oyun, Kozmetik), BİM/A101/ŞOK Aktüel ve <strong>✈️ Uçuş & Vizesiz Tatil Radarı</strong>.</div>
+              <div><strong style={{ color: 'var(--ink)' }}>💰 Kasa & Yaşam:</strong> Canlı Altın/Gümüş/Döviz/Kripto, kişisel portföyün, <strong>🎯 Günün Piyasa İddiası</strong>, <strong>📦 Abonelik Bekçisi</strong> ve <strong>🧾 Kargo Merkezi</strong>.</div>
+              <div><strong style={{ color: 'var(--ink)' }}>💬 Grup & Sürpriz Liste:</strong> Profil fotoğrafı (PP) & durum balonu, sürprizli hediye listesi linki, <strong>🏆 Aylık En İyi Av</strong> oylaması ve A/B anketleri.</div>
+              <div><strong style={{ color: 'var(--ink)' }}>🎮 Oyun Salonu (100 ₺ Ödül):</strong> Hayye Sepet Avı’nda ayın 1.si ol, 100 ₺ ödülü kap + Günün Fiyat Tahmini!</div>
+              <div><strong style={{ color: 'var(--ink)' }}>📷 SS’ten Ürün Bul:</strong> Arama çubuğundaki kamera simgesine bas, ekran görüntüsünden ürünü otomatik bul.</div>
+              <div><strong style={{ color: 'var(--ink)' }}>🥙 Hatay Döneri Modu:</strong> Üstteki <code>TRY</code> butonuna basarak fiyatları Dolar, Gram Altın veya Hatay Döneri cinsinden gör!</div>
+            </div>
+          </div>
         </div>
 
         <button

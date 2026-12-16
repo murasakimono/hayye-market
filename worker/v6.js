@@ -1,0 +1,420 @@
+// Hayye Market v6.0.0 — Kasa & Piyasa, Portföy, Piyasa İddiası, Abonelik Bekçisi, Kargo Merkezi, Profil/Durum Duvarı & En İyi Av Oylaması
+
+const CARRIER_URLS = {
+  hepsijet: (no) => `https://www.hepsijet.com/gonderi-takibi/${encodeURIComponent(no)}`,
+  yurtici: (no) => `https://www.yurticikargo.com/tr/online-servisler/gonderi-sorgula?code=${encodeURIComponent(no)}`,
+  aras: (no) => `https://kargotakip.araskargo.com.tr/mainpage.aspx?code=${encodeURIComponent(no)}`,
+  mng: (no) => `https://www.mngkargo.com.tr/gonderitakip`,
+  ptt: (no) => `https://gonderitakip.ptt.gov.tr/Track/Verify?q=${encodeURIComponent(no)}`,
+  surat: (no) => `https://www.suratkargo.com.tr/KargoTakip/?kargotakipno=${encodeURIComponent(no)}`,
+  kolaygelsin: (no) => `https://www.kolaygelsin.com/gonderi-takip?trackingNumber=${encodeURIComponent(no)}`,
+  trendyol: (no) => `https://www.trendyolexpress.com/gonderi-takip?trackingNumber=${encodeURIComponent(no)}`,
+};
+
+async function fetchLiveFinance() {
+  const assets = [];
+  let updatedAt = new Date().toISOString();
+
+  try {
+    const r = await fetch("https://finans.truncgil.com/v4/today.json", {
+      headers: { "User-Agent": "HayyeMarket/6.0" },
+    });
+    if (r.ok) {
+      const j = await r.json();
+      if (j.Update_Date) updatedAt = j.Update_Date;
+      const defs = [
+        { code: "GRA", name: "Gram Altın", unit: "gr", cat: "maden" },
+        { code: "CEYREKALTIN", name: "Çeyrek Altın", unit: "adet", cat: "maden" },
+        { code: "CUMHURIYETALTINI", name: "Cumhuriyet Altını", unit: "adet", cat: "maden" },
+        { code: "GUMUS", name: "Gram Gümüş", unit: "gr", cat: "maden" },
+        { code: "USD", name: "ABD Doları", unit: "$", cat: "doviz" },
+        { code: "EUR", name: "Euro", unit: "€", cat: "doviz" },
+        { code: "GBP", name: "İngiliz Sterlini", unit: "£", cat: "doviz" },
+      ];
+      for (const d of defs) {
+        const row = j[d.code];
+        if (row && Number(row.Selling) > 0) {
+          assets.push({
+            code: d.code,
+            name: d.name,
+            unit: d.unit,
+            category: d.cat,
+            buying: Number(row.Buying || row.Selling),
+            selling: Number(row.Selling),
+            change_pct: Number(row.Change || 0),
+          });
+        }
+      }
+    }
+  } catch {}
+
+  // Live BTC & ETH in TRY via CoinGecko simple API
+  try {
+    const cr = await fetch(
+      "https://api.coingecko.com/api/v3/simple/price?ids=bitcoin,ethereum&vs_currencies=try&include_24hr_change=true",
+      { headers: { "User-Agent": "HayyeMarket/6.0" } }
+    );
+    if (cr.ok) {
+      const cj = await cr.json();
+      if (cj?.bitcoin?.try) {
+        assets.push({
+          code: "BTC",
+          name: "Bitcoin",
+          unit: "BTC",
+          category: "kripto",
+          buying: Number(cj.bitcoin.try),
+          selling: Number(cj.bitcoin.try),
+          change_pct: Number((cj.bitcoin.try_24h_change || 0).toFixed(2)),
+        });
+      }
+      if (cj?.ethereum?.try) {
+        assets.push({
+          code: "ETH",
+          name: "Ethereum",
+          unit: "ETH",
+          category: "kripto",
+          buying: Number(cj.ethereum.try),
+          selling: Number(cj.ethereum.try),
+          change_pct: Number((cj.ethereum.try_24h_change || 0).toFixed(2)),
+        });
+      }
+    }
+  } catch {}
+
+  return { updated_at: updatedAt, assets };
+}
+
+async function tryCarrierLiveLookup(carrier, trackingNo) {
+  const c = String(carrier || "").toLowerCase();
+  const url = (CARRIER_URLS[c] || CARRIER_URLS.hepsijet)(trackingNo);
+  try {
+    if (c === "hepsijet") {
+      const r = await fetch(
+        `https://api.hepsijet.com/rest/delivery/getDeliveryTracking?deliveryNo=${encodeURIComponent(trackingNo)}`,
+        { headers: { "User-Agent": "Mozilla/5.0" } }
+      );
+      if (r.ok) {
+        const txt = await r.text();
+        if (txt.includes("DELIVERED") || txt.includes("Teslim")) {
+          return { ok: true, status: "Teslim Edildi", detail: "HepsiJet canlı sorgu doğrulandı.", delivered: 1, url };
+        }
+        if (txt.includes("DISTRIBUTION") || txt.includes("Dağıtım")) {
+          return { ok: true, status: "Dağıtımda", detail: "Kurye dağıtımda (HepsiJet).", delivered: 0, url };
+        }
+        if (txt.includes("TRANSFER") || txt.includes("Transfer")) {
+          return { ok: true, status: "Transferde", detail: "Transfer merkezinde (HepsiJet).", delivered: 0, url };
+        }
+      }
+    }
+    // Generic lightweight HTML title/keyword probe for open carriers
+    const r = await fetch(url, {
+      headers: { "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36" },
+    });
+    if (r.ok) {
+      const html = await r.text();
+      if (/teslim\s+edildi/i.test(html)) {
+        return { ok: true, status: "Teslim Edildi", detail: "Kargo sayfasında teslim bilgisi görüldü.", delivered: 1, url };
+      }
+      if (/da[gğ][ıi]t[ıi]mda/i.test(html)) {
+        return { ok: true, status: "Dağıtımda", detail: "Kargo dağıtım aşamasında.", delivered: 0, url };
+      }
+      if (/transfer|aktarma/i.test(html)) {
+        return { ok: true, status: "Transferde", detail: "Aktarma/transfer aşamasında.", delivered: 0, url };
+      }
+    }
+  } catch {}
+  return {
+    ok: false,
+    status: "",
+    detail: "Kargo firması doğrulama kodu/WAF istiyor — tek tıkla canlı takip sayfasını açabilir veya durumu buradan güncelleyebilirsin.",
+    delivered: 0,
+    url,
+  };
+}
+
+export async function handleV6Routes(request, env, path, method, user, json) {
+  const now = new Date().toISOString();
+
+  // 1. Live Finance (Altın, Gümüş, Döviz, Kripto)
+  if (path === "/api/finance/live" && method === "GET") {
+    const data = await fetchLiveFinance();
+    return json(data);
+  }
+
+  // 2. Personal Portfolio
+  if (path === "/api/portfolio" && method === "GET") {
+    const [res, fin] = await Promise.all([
+      env.DB.prepare("SELECT * FROM portfolio_holdings WHERE user_id = ?1 ORDER BY id DESC")
+        .bind(user.id)
+        .all(),
+      fetchLiveFinance(),
+    ]);
+    const priceMap = new Map(fin.assets.map((a) => [a.code, a]));
+    let totalValue = 0;
+    let totalCost = 0;
+    const items = (res.results || []).map((h) => {
+      const live = priceMap.get(h.asset_code);
+      const unitPrice = live ? live.selling : Number(h.avg_cost_try || 0);
+      const qty = Number(h.quantity || 0);
+      const value = qty * unitPrice;
+      const cost = qty * Number(h.avg_cost_try || 0);
+      totalValue += value;
+      totalCost += cost;
+      return {
+        ...h,
+        live_price_try: unitPrice,
+        change_pct: live ? live.change_pct : 0,
+        value_try: value,
+        cost_try: cost,
+        pnl_try: cost > 0 ? value - cost : 0,
+        pnl_pct: cost > 0 ? ((value - cost) / cost) * 100 : 0,
+      };
+    });
+    return json({
+      updated_at: fin.updated_at,
+      assets: fin.assets,
+      items,
+      total_value_try: totalValue,
+      total_cost_try: totalCost,
+      total_pnl_try: totalCost > 0 ? totalValue - totalCost : 0,
+      total_pnl_pct: totalCost > 0 ? ((totalValue - totalCost) / totalCost) * 100 : 0,
+    });
+  }
+
+  if (path === "/api/portfolio" && method === "POST") {
+    const b = await request.json();
+    const assetCode = String(b.asset_code || "GRA").trim().toUpperCase().slice(0, 24);
+    const assetName = String(b.asset_name || assetCode).trim().slice(0, 60);
+    const quantity = Number(b.quantity || 0);
+    const avgCost = Number(b.avg_cost_try || 0);
+    const note = String(b.note || "").trim().slice(0, 120);
+    if (quantity <= 0) return json({ error: "Adet/miktar 0'dan büyük olmalı." }, 400);
+    await env.DB.prepare(
+      "INSERT INTO portfolio_holdings (user_id, asset_code, asset_name, quantity, avg_cost_try, note, updated_at) VALUES (?1,?2,?3,?4,?5,?6,?7)"
+    )
+      .bind(user.id, assetCode, assetName, quantity, avgCost, note, now)
+      .run();
+    return json({ ok: true });
+  }
+
+  const portDel = path.match(/^\/api\/portfolio\/(\d+)$/);
+  if (portDel && method === "DELETE") {
+    await env.DB.prepare("DELETE FROM portfolio_holdings WHERE id = ?1 AND user_id = ?2")
+      .bind(Number(portDel[1]), user.id)
+      .run();
+    return json({ ok: true });
+  }
+
+  // 3. Günün / Haftanın Piyasa İddiası
+  if (path === "/api/market-predictions" && method === "GET") {
+    const today = now.slice(0, 10);
+    const res = await env.DB.prepare("SELECT * FROM market_predictions WHERE pred_date = ?1 ORDER BY id DESC")
+      .bind(today)
+      .all();
+    const rows = res.results || [];
+    const markets = [
+      { code: "GRA", label: "Gram Altın", question: "Yarın kapanışta Gram Altın ne olur?" },
+      { code: "GUMUS", label: "Gram Gümüş", question: "Yarın kapanışta Gram Gümüş ne olur?" },
+      { code: "USD", label: "Dolar / TL", question: "Dolar kuru yükselişe devam eder mi?" },
+      { code: "BTC", label: "Bitcoin", question: "24 saatte Bitcoin yönü ne olur?" },
+    ].map((m) => {
+      const mRows = rows.filter((r) => r.asset_code === m.code);
+      const up = mRows.filter((r) => r.direction === "up").length;
+      const down = mRows.filter((r) => r.direction === "down").length;
+      const mine = mRows.find((r) => r.user_id === user.id)?.direction || null;
+      return {
+        ...m,
+        up,
+        down,
+        total: up + down,
+        my_vote: mine,
+        voters: mRows.slice(0, 8).map((r) => ({ name: r.display_name, dir: r.direction })),
+      };
+    });
+    return json({ date: today, markets });
+  }
+
+  if (path === "/api/market-predictions" && method === "POST") {
+    const b = await request.json();
+    const today = now.slice(0, 10);
+    const assetCode = String(b.asset_code || "").toUpperCase();
+    const direction = b.direction === "down" ? "down" : "up";
+    if (!["GRA", "GUMUS", "USD", "BTC"].includes(assetCode)) {
+      return json({ error: "Geçersiz piyasa kodu." }, 400);
+    }
+    await env.DB.prepare(
+      `INSERT INTO market_predictions (pred_date, user_id, display_name, asset_code, direction, created_at)
+       VALUES (?1,?2,?3,?4,?5,?6)
+       ON CONFLICT(pred_date, user_id, asset_code) DO UPDATE SET direction = excluded.direction, created_at = excluded.created_at`
+    )
+      .bind(today, user.id, user.display_name, assetCode, direction, now)
+      .run();
+    return json({ ok: true });
+  }
+
+  // 4. Abonelik & Sabit Gider Bekçisi
+  if (path === "/api/subscriptions" && method === "GET") {
+    const res = await env.DB.prepare("SELECT * FROM subscriptions WHERE user_id = ?1 AND active = 1 ORDER BY billing_day ASC")
+      .bind(user.id)
+      .all();
+    const items = res.results || [];
+    const todayDay = new Date().getDate();
+    let monthlyTotal = 0;
+    const enriched = items.map((s) => {
+      const amt = Number(s.amount_try || 0);
+      const monthly = s.billing_cycle === "yearly" ? amt / 12 : amt;
+      monthlyTotal += monthly;
+      let daysLeft = Number(s.billing_day || 1) - todayDay;
+      if (daysLeft < 0) daysLeft += 30;
+      return { ...s, monthly_try: monthly, days_left: daysLeft };
+    });
+    return json({
+      items: enriched,
+      monthly_total_try: monthlyTotal,
+      yearly_total_try: monthlyTotal * 12,
+      upcoming: enriched.filter((x) => x.days_left <= 5),
+    });
+  }
+
+  if (path === "/api/subscriptions" && method === "POST") {
+    const b = await request.json();
+    const name = String(b.name || "").trim().slice(0, 60);
+    const category = String(b.category || "Dijital").trim().slice(0, 30);
+    const amount = Number(b.amount_try || 0);
+    const cycle = b.billing_cycle === "yearly" ? "yearly" : "monthly";
+    const day = Math.min(31, Math.max(1, Number(b.billing_day || 1)));
+    const cardName = String(b.card_name || "").trim().slice(0, 40);
+    const note = String(b.note || "").trim().slice(0, 100);
+    if (!name || amount <= 0) return json({ error: "Abonelik adı ve tutar gerekli." }, 400);
+    await env.DB.prepare(
+      "INSERT INTO subscriptions (user_id, name, category, amount_try, billing_cycle, billing_day, card_name, note, active, created_at) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,1,?9)"
+    )
+      .bind(user.id, name, category, amount, cycle, day, cardName, note, now)
+      .run();
+    return json({ ok: true });
+  }
+
+  const subDel = path.match(/^\/api\/subscriptions\/(\d+)$/);
+  if (subDel && method === "DELETE") {
+    await env.DB.prepare("DELETE FROM subscriptions WHERE id = ?1 AND user_id = ?2")
+      .bind(Number(subDel[1]), user.id)
+      .run();
+    return json({ ok: true });
+  }
+
+  // 5. Kargo Takip Merkezi
+  if (path === "/api/cargo" && method === "GET") {
+    const res = await env.DB.prepare("SELECT * FROM cargo_trackings WHERE user_id = ?1 ORDER BY delivered ASC, id DESC")
+      .bind(user.id)
+      .all();
+    const items = (res.results || []).map((c) => {
+      const fn = CARRIER_URLS[String(c.carrier || "").toLowerCase()] || CARRIER_URLS.hepsijet;
+      return { ...c, track_url: fn(c.tracking_no) };
+    });
+    return json(items);
+  }
+
+  if (path === "/api/cargo" && method === "POST") {
+    const b = await request.json();
+    const carrier = String(b.carrier || "hepsijet").toLowerCase().trim();
+    const trackingNo = String(b.tracking_no || "").trim().slice(0, 60);
+    const label = String(b.label || "").trim().slice(0, 80);
+    if (!trackingNo) return json({ error: "Kargo takip numarası gerekli." }, 400);
+
+    const probe = await tryCarrierLiveLookup(carrier, trackingNo);
+    const status = probe.ok && probe.status ? probe.status : "Kargoya Verildi";
+    const detail = probe.detail;
+    await env.DB.prepare(
+      "INSERT INTO cargo_trackings (user_id, carrier, tracking_no, label, last_status, last_detail, delivered, updated_at, created_at) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?8)"
+    )
+      .bind(user.id, carrier, trackingNo, label || trackingNo, status, detail, probe.delivered ? 1 : 0, now)
+      .run();
+    return json({ ok: true, live_checked: probe.ok, status, detail, track_url: probe.url });
+  }
+
+  const cargoRef = path.match(/^\/api\/cargo\/(\d+)\/refresh$/);
+  if (cargoRef && method === "POST") {
+    const row = await env.DB.prepare("SELECT * FROM cargo_trackings WHERE id = ?1 AND user_id = ?2")
+      .bind(Number(cargoRef[1]), user.id)
+      .first();
+    if (!row) return json({ error: "Kargo bulunamadı." }, 404);
+    const probe = await tryCarrierLiveLookup(row.carrier, row.tracking_no);
+    const nextStatus = probe.ok && probe.status ? probe.status : row.last_status;
+    await env.DB.prepare(
+      "UPDATE cargo_trackings SET last_status = ?1, last_detail = ?2, delivered = ?3, updated_at = ?4 WHERE id = ?5"
+    )
+      .bind(nextStatus, probe.detail, probe.delivered ? 1 : row.delivered, now, row.id)
+      .run();
+    return json({ ok: true, live_checked: probe.ok, status: nextStatus, detail: probe.detail, track_url: probe.url });
+  }
+
+  const cargoStat = path.match(/^\/api\/cargo\/(\d+)\/status$/);
+  if (cargoStat && method === "POST") {
+    const b = await request.json();
+    const status = String(b.status || "Dağıtımda").slice(0, 40);
+    const delivered = status === "Teslim Edildi" ? 1 : 0;
+    await env.DB.prepare(
+      "UPDATE cargo_trackings SET last_status = ?1, delivered = ?2, updated_at = ?3 WHERE id = ?4 AND user_id = ?5"
+    )
+      .bind(status, delivered, now, Number(cargoStat[1]), user.id)
+      .run();
+    return json({ ok: true });
+  }
+
+  const cargoDel = path.match(/^\/api\/cargo\/(\d+)$/);
+  if (cargoDel && method === "DELETE") {
+    await env.DB.prepare("DELETE FROM cargo_trackings WHERE id = ?1 AND user_id = ?2")
+      .bind(Number(cargoDel[1]), user.id)
+      .run();
+    return json({ ok: true });
+  }
+
+  // 6. Profil Avatar + Grup Durum Duvarı
+  if (path === "/api/profile/wall" && method === "GET") {
+    const res = await env.DB.prepare(
+      "SELECT id, username, display_name, role, avatar_data, status_text, status_updated_at FROM users ORDER BY id ASC"
+    ).all();
+    return json(res.results || []);
+  }
+
+  if (path === "/api/profile/update" && method === "POST") {
+    const b = await request.json();
+    if (typeof b.avatar_data === "string") {
+      const av = b.avatar_data.slice(0, 140000); // ~100KB compressed avatar max
+      await env.DB.prepare("UPDATE users SET avatar_data = ?1 WHERE id = ?2").bind(av, user.id).run();
+    }
+    if (typeof b.status_text === "string") {
+      const st = b.status_text.trim().slice(0, 80);
+      await env.DB.prepare("UPDATE users SET status_text = ?1, status_updated_at = ?2 WHERE id = ?3")
+        .bind(st, now, user.id)
+        .run();
+    }
+    if (typeof b.display_name === "string" && b.display_name.trim().length >= 2) {
+      await env.DB.prepare("UPDATE users SET display_name = ?1 WHERE id = ?2")
+        .bind(b.display_name.trim().slice(0, 32), user.id)
+        .run();
+    }
+    return json({ ok: true });
+  }
+
+  // 7. Aylık "En İyi Av" Yarışması — Grup Fırsatına 🔥 Oyla
+  const dealVoteM = path.match(/^\/api\/group\/deals\/(\d+)\/vote$/);
+  if (dealVoteM && method === "POST") {
+    const dealId = Number(dealVoteM[1]);
+    const ex = await env.DB.prepare("SELECT 1 FROM group_deal_votes WHERE deal_id = ?1 AND user_id = ?2")
+      .bind(dealId, user.id)
+      .first();
+    if (ex) {
+      await env.DB.prepare("DELETE FROM group_deal_votes WHERE deal_id = ?1 AND user_id = ?2")
+        .bind(dealId, user.id)
+        .run();
+      return json({ ok: true, voted: false });
+    }
+    await env.DB.prepare("INSERT INTO group_deal_votes (deal_id, user_id, created_at) VALUES (?1,?2,?3)")
+      .bind(dealId, user.id, now)
+      .run();
+    return json({ ok: true, voted: true });
+  }
+
+  return null;
+}

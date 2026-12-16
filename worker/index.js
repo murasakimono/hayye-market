@@ -9,8 +9,9 @@ import {
   refreshTelegramChannels,
   sendMonthlyWinnerReport,
 } from "./extras.js";
+import { handleV6Routes } from "./v6.js";
 
-const VERSION = "5.5.0";
+const VERSION = "6.0.0";
 const PUBLIC_ORIGIN = "https://hayyemarket.com";
 
 const DEFAULT_SETTINGS = {
@@ -990,6 +991,10 @@ export default {
         }
         const activeUser = user || { id: 1, username: "metehan", display_name: "Metehan", role: "admin", partner_workspace_id: null };
         const visibleWs = await getVisibleWorkspaces(env.DB, activeUser);
+
+        // v6.0.0 Routes (Kasa/Piyasa, Portföy, İddia, Abonelik, Kargo, Profil/Durum Duvarı, En İyi Av Oylaması)
+        const v6Res = await handleV6Routes(request, env, path, method, activeUser, json);
+        if (v6Res) return v6Res;
 
         // Admin Invite Codes & Users management
         if (path === "/api/auth/invites" && method === "GET") {
