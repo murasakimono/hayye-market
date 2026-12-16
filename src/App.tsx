@@ -19,10 +19,12 @@ import {
   Heart,
   Layers,
   LayoutGrid,
+  Menu,
   Minus,
   Package,
   Palette,
   RefreshCw,
+  Scale,
   Search,
   Settings,
   Share2,
@@ -42,6 +44,7 @@ import {
 } from 'lucide-react';
 import { api, isTauri } from './api';
 import { AuthGate } from './components/AuthGate';
+import { CompareModal } from './components/CompareModal';
 import { GamesHub } from './components/GamesHub';
 import { GroupHub } from './components/GroupHub';
 import { GuideModal } from './components/GuideModal';
@@ -206,6 +209,8 @@ export default function App() {
   const [badges, setBadges] = useState<string[]>([]);
   const [personalNoteInput, setPersonalNoteInput] = useState('');
   const [showScreenshotFinder, setShowScreenshotFinder] = useState(false);
+  const [showCompare, setShowCompare] = useState(false);
+  const [showMobileDrawer, setShowMobileDrawer] = useState(false);
   const [showGuide, setShowGuide] = useState<boolean>(() => {
     try {
       return !localStorage.getItem('hayye_guide_seen');
@@ -1562,6 +1567,16 @@ export default function App() {
                   <FolderPlus className="w-3.5 h-3.5" />
                 </button>
               )}
+              {products.length >= 2 && (
+                <button
+                  type="button"
+                  onClick={() => setShowCompare(true)}
+                  className="px-3 py-1.5 rounded-full text-xs font-semibold flex items-center gap-1.5 cursor-pointer shrink-0"
+                  style={{ background: 'color-mix(in srgb, var(--accent) 16%, transparent)', color: 'var(--accent)', border: '1px solid color-mix(in srgb, var(--accent) 30%, transparent)' }}
+                >
+                  <Scale className="w-3.5 h-3.5" /> Karşılaştır
+                </button>
+              )}
               </div>
             </div>
           )}
@@ -2481,9 +2496,9 @@ export default function App() {
         )}
       </main>
 
-      {/* Bottom Floating Liquid Glass Pill Dock (Mobile Safe-Area + Scrollable) */}
-      <nav className="fixed bottom-0 sm:bottom-5 left-0 right-0 sm:left-1/2 sm:right-auto sm:-translate-x-1/2 z-40 px-2 sm:px-0 pb-2 sm:pb-0 safe-bottom flex justify-center pointer-events-none">
-        <div className="pointer-events-auto flex items-center gap-1 p-1.5 rounded-full glass-panel shadow-2xl max-w-full overflow-x-auto no-scrollbar">
+      {/* Desktop Floating Liquid Glass Pill Dock */}
+      <nav className="hidden sm:flex fixed bottom-5 left-1/2 -translate-x-1/2 z-40 justify-center pointer-events-none">
+        <div className="pointer-events-auto flex items-center gap-1 p-1.5 rounded-full glass-panel shadow-2xl max-w-[96vw] overflow-x-auto no-scrollbar">
           {(
             [
               { id: 'discover', label: 'Keşfet', icon: Compass, badge: 0 },
@@ -3489,6 +3504,127 @@ export default function App() {
         onProductAdded={loadAll}
         onToast={notify}
       />
+
+      <CompareModal
+        open={showCompare}
+        onClose={() => setShowCompare(false)}
+        products={products}
+        rates={rates}
+      />
+
+      {/* Mobile Clean 5-Tab Bottom Bar (< 640px) */}
+      <nav
+        className="sm:hidden fixed bottom-0 left-0 right-0 z-40 safe-bottom px-2 pt-1.5 pb-2 glass-panel"
+        style={{ borderTop: '1px solid var(--border)', borderLeft: 'none', borderRight: 'none', borderBottom: 'none' }}
+      >
+        <div className="grid grid-cols-5 gap-1">
+          {[
+            { id: 'gallery', label: 'Galeri', icon: LayoutGrid },
+            { id: 'discover', label: 'Keşfet', icon: Compass },
+            { id: 'kasa', label: 'Kasa', icon: Coins },
+            { id: 'group', label: 'Grup', icon: Share2 },
+          ].map((item) => {
+            const Icon = item.icon;
+            const active = activeTab === item.id && !showMobileDrawer;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => {
+                  setShowMobileDrawer(false);
+                  setActiveTab(item.id as DockTab);
+                }}
+                className="flex flex-col items-center justify-center py-1.5 rounded-2xl text-[10px] font-semibold gap-0.5 cursor-pointer transition"
+                style={{
+                  background: active ? 'color-mix(in srgb, var(--accent) 18%, transparent)' : 'transparent',
+                  color: active ? 'var(--accent)' : 'var(--muted)',
+                }}
+              >
+                <Icon className="w-4 h-4" />
+                <span>{item.label}</span>
+              </button>
+            );
+          })}
+          <button
+            type="button"
+            onClick={() => setShowMobileDrawer((v) => !v)}
+            className="flex flex-col items-center justify-center py-1.5 rounded-2xl text-[10px] font-semibold gap-0.5 cursor-pointer transition"
+            style={{
+              background: showMobileDrawer ? 'color-mix(in srgb, var(--accent) 18%, transparent)' : 'transparent',
+              color: showMobileDrawer ? 'var(--accent)' : 'var(--muted)',
+            }}
+          >
+            <Menu className="w-4 h-4" />
+            <span>Menü</span>
+          </button>
+        </div>
+      </nav>
+
+      {/* Mobile "Diğer" Bottom Sheet Drawer */}
+      <AnimatePresence>
+        {showMobileDrawer && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            className="sm:hidden fixed inset-0 z-50 bg-black/65 backdrop-blur-sm flex items-end"
+            onClick={() => setShowMobileDrawer(false)}
+          >
+            <motion.div
+              initial={{ y: 260 }}
+              animate={{ y: 0 }}
+              exit={{ y: 260 }}
+              transition={{ type: 'spring', stiffness: 380, damping: 32 }}
+              onClick={(e) => e.stopPropagation()}
+              className="w-full rounded-t-3xl p-5 pb-8 safe-bottom space-y-4"
+              style={{ background: 'var(--surface-solid)', borderTop: '1px solid var(--border)' }}
+            >
+              <div className="flex items-center justify-between">
+                <span className="text-sm font-bold">Tüm Sekmeler & Araçlar</span>
+                <button
+                  type="button"
+                  onClick={() => setShowMobileDrawer(false)}
+                  className="p-1.5 rounded-full"
+                  style={{ background: 'var(--surface-2)' }}
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+              <div className="grid grid-cols-2 gap-2.5">
+                {[
+                  { label: 'Sahne & Bilet', icon: Ticket, run: () => setActiveTab('stage') },
+                  { label: 'Oyun Salonu (100₺)', icon: Gamepad2, run: () => setActiveTab('games') },
+                  { label: 'Fırsat Radarı', icon: Flame, run: () => setActiveTab('radar') },
+                  ...(hasPartner ? [{ label: 'Ortak Pano', icon: Users, run: () => setActiveTab('shared') }] : []),
+                  { label: 'Moodboard', icon: Layers, run: () => setActiveTab('moodboard') },
+                  { label: 'Sipariş & Garanti', icon: Package, run: () => setActiveTab('orders') },
+                  { label: 'Ürün Karşılaştır', icon: Scale, run: () => setShowCompare(true) },
+                  { label: 'SS’ten Ürün Bul', icon: Camera, run: () => setShowScreenshotFinder(true) },
+                  { label: 'Bildirim & Rehber', icon: Bell, run: () => setShowGuide(true) },
+                  { label: 'Ayarlar & Tema', icon: Settings, run: () => setShowSettings(true) },
+                ].map((m) => {
+                  const Icon = m.icon;
+                  return (
+                    <button
+                      key={m.label}
+                      type="button"
+                      onClick={() => {
+                        setShowMobileDrawer(false);
+                        m.run();
+                      }}
+                      className="p-3 rounded-2xl flex items-center gap-2.5 text-xs font-semibold text-left cursor-pointer"
+                      style={{ background: 'var(--surface-2)', border: '1px solid var(--border)' }}
+                    >
+                      <Icon className="w-4 h-4 shrink-0" style={{ color: 'var(--accent)' }} />
+                      <span className="truncate">{m.label}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
 
       <AnimatePresence>
         {toast && (

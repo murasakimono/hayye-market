@@ -1,5 +1,6 @@
-import React, { useState } from 'react';
-import { Gift, Share2, Smartphone, Sparkles, X, Check, Copy } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import { Bell, Gift, Share2, Smartphone, Sparkles, X, Check, Copy, ExternalLink } from 'lucide-react';
+import { api } from '../api';
 
 interface Props {
   open: boolean;
@@ -9,6 +10,19 @@ interface Props {
 
 export const GuideModal: React.FC<Props> = ({ open, onClose, role = 'user' }) => {
   const [copied, setCopied] = useState(false);
+  const [ntfyTopic, setNtfyTopic] = useState('');
+  const [ntfyCopied, setNtfyCopied] = useState(false);
+  const [ntfyMsg, setNtfyMsg] = useState<string | null>(null);
+  const [ntfyBusy, setNtfyBusy] = useState(false);
+
+  useEffect(() => {
+    if (open) {
+      api
+        .getMyNtfy()
+        .then((r) => setNtfyTopic(r.topic || ''))
+        .catch(() => {});
+    }
+  }, [open]);
 
   if (!open) return null;
 
@@ -106,6 +120,73 @@ export const GuideModal: React.FC<Props> = ({ open, onClose, role = 'user' }) =>
                   </button>
                 </div>
               </div>
+            </div>
+          </div>
+
+          {/* Step 3.5: Kişiye Özel ntfy Push Bildirim Kurulumu */}
+          <div className="p-3.5 rounded-2xl flex gap-3" style={{ background: 'color-mix(in srgb, var(--accent-2) 12%, var(--surface-2))', border: '1px solid color-mix(in srgb, var(--accent-2) 32%, transparent)' }}>
+            <Bell className="w-5 h-5 shrink-0 mt-0.5" style={{ color: 'var(--accent-2)' }} />
+            <div className="min-w-0 flex-1 space-y-2">
+              <div className="font-semibold text-sm">4. Anlık Telefon Bildirimi Kur (ntfy — Ücretsiz, 30 Sn)</div>
+              <ol className="list-decimal list-inside space-y-0.5 text-[11px]" style={{ color: 'var(--muted)' }}>
+                <li>App Store / Google Play’den ücretsiz <strong>ntfy</strong> uygulamasını indir ve bildirim iznini ver.</li>
+                <li>ntfy içinde <strong>+</strong> butonuna bas → aşağıdaki <strong>sana özel gizli konunu</strong> yapıştır → <strong>Subscribe</strong> de.</li>
+                <li><em>iPhone ipucu:</em> ntfy ayarlarında <strong>Instant Delivery</strong>’yi açık bırak; bildirimler saniyesinde düşer.</li>
+              </ol>
+              {ntfyTopic && (
+                <div className="p-2.5 rounded-xl space-y-2" style={{ background: 'var(--bg)', border: '1px solid var(--border)' }}>
+                  <div className="flex items-center gap-2">
+                    <code className="flex-1 truncate px-2 py-1 rounded-lg text-[11px] font-mono-num" style={{ background: 'var(--surface-2)', color: 'var(--accent)' }}>
+                      {ntfyTopic}
+                    </code>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        navigator.clipboard?.writeText(ntfyTopic).catch(() => {});
+                        setNtfyCopied(true);
+                        setTimeout(() => setNtfyCopied(false), 2000);
+                      }}
+                      className="px-2.5 py-1 rounded-lg text-[10px] font-semibold flex items-center gap-1 cursor-pointer shrink-0"
+                      style={{ background: 'var(--surface-2)', border: '1px solid var(--border)' }}
+                    >
+                      {ntfyCopied ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
+                      {ntfyCopied ? 'Kopyalandı' : 'Kopyala'}
+                    </button>
+                  </div>
+                  <div className="flex flex-wrap gap-2">
+                    <button
+                      type="button"
+                      disabled={ntfyBusy}
+                      onClick={async () => {
+                        setNtfyBusy(true);
+                        setNtfyMsg(null);
+                        try {
+                          const r = await api.testMyNtfy();
+                          setNtfyMsg(r.ok ? '✅ Test bildirimi gönderildi! Telefonunu kontrol et.' : `❌ ${r.error || 'Hata'}`);
+                        } catch (e) {
+                          setNtfyMsg(`❌ ${String(e)}`);
+                        } finally {
+                          setNtfyBusy(false);
+                        }
+                      }}
+                      className="px-3 py-1.5 rounded-lg text-[11px] font-bold cursor-pointer disabled:opacity-50"
+                      style={{ background: 'var(--accent)', color: 'var(--accent-ink)' }}
+                    >
+                      {ntfyBusy ? 'Gönderiliyor...' : '🔔 Test Bildirimi Gönder'}
+                    </button>
+                    <a
+                      href={`https://ntfy.sh/${ntfyTopic}`}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="px-3 py-1.5 rounded-lg text-[11px] font-semibold flex items-center gap-1"
+                      style={{ background: 'var(--surface-2)', border: '1px solid var(--border)', color: 'var(--ink)' }}
+                    >
+                      Web’de Aç <ExternalLink className="w-3 h-3" />
+                    </a>
+                  </div>
+                  {ntfyMsg && <div className="text-[11px] font-semibold">{ntfyMsg}</div>}
+                </div>
+              )}
             </div>
           </div>
 

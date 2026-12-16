@@ -104,7 +104,7 @@ export const AuthGate: React.FC<Props> = ({ needsSetup, onAuthenticated }) => {
                 required
                 value={inviteCode}
                 onChange={(e) => setInviteCode(e.target.value.toUpperCase())}
-                placeholder="Örn. ILAYDA-HAYYE veya HAYYE-DOST"
+                placeholder="Örn. DAVET-KOD123"
                 className="w-full px-4 py-2.5 rounded-xl text-sm font-mono-num focus:outline-none"
                 style={{ background: 'var(--surface-2)', border: '1px solid var(--border)', color: 'var(--ink)' }}
               />
@@ -120,7 +120,7 @@ export const AuthGate: React.FC<Props> = ({ needsSetup, onAuthenticated }) => {
                 required
                 value={displayName}
                 onChange={(e) => setDisplayName(e.target.value)}
-                placeholder="Örn. İlayda"
+                placeholder="Örn. Deniz"
                 className="w-full px-4 py-2.5 rounded-xl text-sm focus:outline-none"
                 style={{ background: 'var(--surface-2)', border: '1px solid var(--border)', color: 'var(--ink)' }}
               />
@@ -136,7 +136,7 @@ export const AuthGate: React.FC<Props> = ({ needsSetup, onAuthenticated }) => {
               autoComplete="username"
               value={username}
               onChange={(e) => setUsername(e.target.value)}
-              placeholder="metehan"
+              placeholder="kullanici_adi"
               className="w-full px-4 py-2.5 rounded-xl text-sm focus:outline-none"
               style={{ background: 'var(--surface-2)', border: '1px solid var(--border)', color: 'var(--ink)' }}
             />

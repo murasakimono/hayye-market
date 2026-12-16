@@ -416,5 +416,98 @@ export async function handleV6Routes(request, env, path, method, user, json) {
     return json({ ok: true, voted: true });
   }
 
+  // 8. Kişiye Özel ntfy Push Bildirim (UTF-8 JSON API — iOS/Android tam uyumlu)
+  if (path === "/api/ntfy/me" && method === "GET") {
+    const row = await env.DB.prepare("SELECT ntfy_topic, username FROM users WHERE id = ?1").bind(user.id).first();
+    let topic = String(row?.ntfy_topic || "").trim();
+    if (!topic) {
+      const slug = String(row?.username || "uye").toLowerCase().replace(/[^a-z0-9]/g, "").slice(0, 12) || "uye";
+      const rand = Math.random().toString(36).slice(2, 8);
+      topic = `hayye-${slug}-${rand}`;
+      await env.DB.prepare("UPDATE users SET ntfy_topic = ?1 WHERE id = ?2").bind(topic, user.id).run();
+    }
+    return json({
+      topic,
+      subscribe_url: `https://ntfy.sh/${topic}`,
+      app_deep_link: `ntfy://ntfy.sh/${topic}`,
+    });
+  }
+
+  if (path === "/api/ntfy/me" && method === "POST") {
+    const b = await request.json();
+    const raw = String(b.topic || "").trim().replace(/^https?:\/\/ntfy\.sh\//i, "").replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 64);
+    if (raw.length < 4) return json({ error: "Konu adı en az 4 karakter olmalı." }, 400);
+    await env.DB.prepare("UPDATE users SET ntfy_topic = ?1 WHERE id = ?2").bind(raw, user.id).run();
+    return json({ ok: true, topic: raw, subscribe_url: `https://ntfy.sh/${raw}`, app_deep_link: `ntfy://ntfy.sh/${raw}` });
+  }
+
+  if (path === "/api/ntfy/test" && method === "POST") {
+    const row = await env.DB.prepare("SELECT ntfy_topic, display_name FROM users WHERE id = ?1").bind(user.id).first();
+    const topic = String(row?.ntfy_topic || "").trim();
+    if (!topic) return json({ error: "Önce ntfy konusunu oluştur." }, 400);
+    try {
+      const r = await fetch("https://ntfy.sh", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          topic,
+          title: "Hayye Market Bildirim Testi",
+          message: `Merhaba ${row?.display_name || "Dost"}! Telefon bildirimlerin başarıyla çalışıyor. Fiyat düşüşleri ve abonelik uyarıları anında buraya gelecek.`,
+          priority: 4,
+          tags: ["bell", "tada"],
+          click: "https://hayyemarket.com",
+        }),
+      });
+      if (!r.ok) {
+        const txt = await r.text().catch(() => "");
+        return json({ ok: false, error: `ntfy.sh hata döndürdü (HTTP ${r.status}): ${txt.slice(0, 120)}` }, 502);
+      }
+      return json({ ok: true, topic, message: `Test bildirimi ntfy.sh/${topic} kanalına gönderildi!` });
+    } catch (e) {
+      return json({ ok: false, error: `ntfy.sh bağlantı hatası: ${String(e)}` }, 502);
+    }
+  }
+
+  // 9. Grup Kupon & Banka Kampanya Panosu (Bonus, World, Maximum, Paraf, Bankkart vb.)
+  if (path === "/api/coupons" && method === "GET") {
+    const today = now.slice(0, 10);
+    const res = await env.DB.prepare(
+      "SELECT * FROM group_coupons WHERE expires_at = '' OR expires_at >= ?1 ORDER BY id DESC LIMIT 60"
+    )
+      .bind(today)
+      .all();
+    return json(res.results || []);
+  }
+
+  if (path === "/api/coupons" && method === "POST") {
+    const b = await request.json();
+    const title = String(b.title || "").trim().slice(0, 100);
+    if (title.length < 3) return json({ error: "Kampanya/kupon başlığı gerekli." }, 400);
+    await env.DB.prepare(
+      "INSERT INTO group_coupons (user_id, author_name, title, code, bank_or_site, discount_text, expires_at, url, created_at) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9)"
+    )
+      .bind(
+        user.id,
+        user.display_name,
+        title,
+        String(b.code || "").trim().toUpperCase().slice(0, 40),
+        String(b.bank_or_site || "Genel").trim().slice(0, 40),
+        String(b.discount_text || "").trim().slice(0, 60),
+        String(b.expires_at || "").trim().slice(0, 10),
+        String(b.url || "").trim().slice(0, 300),
+        now
+      )
+      .run();
+    return json({ ok: true });
+  }
+
+  const cpnDel = path.match(/^\/api\/coupons\/(\d+)$/);
+  if (cpnDel && method === "DELETE") {
+    await env.DB.prepare("DELETE FROM group_coupons WHERE id = ?1 AND (user_id = ?2 OR ?3 = 'admin')")
+      .bind(Number(cpnDel[1]), user.id, user.role)
+      .run();
+    return json({ ok: true });
+  }
+
   return null;
 }

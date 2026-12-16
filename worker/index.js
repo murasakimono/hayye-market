@@ -11,7 +11,7 @@ import {
 } from "./extras.js";
 import { handleV6Routes } from "./v6.js";
 
-const VERSION = "6.0.0";
+const VERSION = "6.1.0";
 const PUBLIC_ORIGIN = "https://hayyemarket.com";
 
 const DEFAULT_SETTINGS = {

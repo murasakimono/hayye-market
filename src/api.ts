@@ -451,4 +451,24 @@ export const api = {
     httpJson<{ ok: boolean }>('/api/profile/update', { method: 'POST', body: JSON.stringify(payload) }),
   voteGroupDeal: (dealId: number) =>
     httpJson<{ ok: boolean; voted: boolean }>(`/api/group/deals/${dealId}/vote`, { method: 'POST' }),
+
+  // v6.1.0 — Kişiye Özel ntfy Push & Grup Kupon/Banka Panosu
+  getMyNtfy: () => httpJson<{ topic: string; subscribe_url: string; app_deep_link: string }>('/api/ntfy/me'),
+  saveMyNtfy: (topic: string) =>
+    httpJson<{ ok: boolean; topic: string; subscribe_url: string; app_deep_link: string }>('/api/ntfy/me', {
+      method: 'POST',
+      body: JSON.stringify({ topic }),
+    }),
+  testMyNtfy: () => httpJson<{ ok: boolean; topic?: string; message?: string; error?: string }>('/api/ntfy/test', { method: 'POST' }),
+
+  getCoupons: () => httpJson<any[]>('/api/coupons'),
+  addCoupon: (payload: {
+    title: string;
+    code?: string;
+    bank_or_site: string;
+    discount_text?: string;
+    expires_at?: string;
+    url?: string;
+  }) => httpJson<{ ok: boolean }>('/api/coupons', { method: 'POST', body: JSON.stringify(payload) }),
+  deleteCoupon: (id: number) => httpJson<{ ok: boolean }>(`/api/coupons/${id}`, { method: 'DELETE' }),
 };

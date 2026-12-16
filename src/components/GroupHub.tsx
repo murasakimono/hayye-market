@@ -14,6 +14,13 @@ export const GroupHub: React.FC<Props> = ({ folders, onToast, onProductAdded }) 
   const [polls, setPolls] = useState<any[]>([]);
   const [lists, setLists] = useState<any[]>([]);
   const [wall, setWall] = useState<any[]>([]);
+  const [coupons, setCoupons] = useState<any[]>([]);
+  const [couponFilter, setCouponFilter] = useState('Tümü');
+  const [cpnTitle, setCpnTitle] = useState('');
+  const [cpnCode, setCpnCode] = useState('');
+  const [cpnBank, setCpnBank] = useState('Bankkart (Ziraat)');
+  const [cpnDisc, setCpnDisc] = useState('');
+  const [cpnExp, setCpnExp] = useState('');
   const [myStatus, setMyStatus] = useState('');
   const [savingProfile, setSavingProfile] = useState(false);
 
@@ -37,6 +44,7 @@ export const GroupHub: React.FC<Props> = ({ folders, onToast, onProductAdded }) 
     api.getGroupPolls().then(setPolls).catch(() => {});
     api.getSharedLists().then(setLists).catch(() => {});
     api.getProfileWall().then(setWall).catch(() => {});
+    api.getCoupons().then(setCoupons).catch(() => {});
   };
 
   const handleAvatarUpload = (file: File) => {
@@ -498,6 +506,178 @@ export const GroupHub: React.FC<Props> = ({ folders, onToast, onProductAdded }) 
               );
             })}
           </div>
+        </div>
+      </div>
+
+      {/* 4. Grup Kupon & Banka Kampanya Panosu (Bonus, World, Maximum, Paraf, Bankkart vb.) */}
+      <div className="rounded-3xl glass-card p-5 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <div className="text-sm font-bold">🏷️ Grup Kupon & Banka Kampanya Panosu</div>
+            <div className="text-[11px]" style={{ color: 'var(--muted)' }}>
+              Bonus, World, Maximum, Paraf (Halkbank), Bankkart (Ziraat), Axess ve site indirim kodlarını tek tıkla kopyala.
+            </div>
+          </div>
+        </div>
+
+        <form
+          onSubmit={async (e) => {
+            e.preventDefault();
+            if (cpnTitle.trim().length < 3) return;
+            await api.addCoupon({
+              title: cpnTitle.trim(),
+              code: cpnCode.trim(),
+              bank_or_site: cpnBank,
+              discount_text: cpnDisc.trim(),
+              expires_at: cpnExp,
+            });
+            setCpnTitle('');
+            setCpnCode('');
+            setCpnDisc('');
+            setCpnExp('');
+            onToast('Kupon/kampanya panoya eklendi!');
+            load();
+          }}
+          className="grid grid-cols-1 sm:grid-cols-6 gap-2"
+        >
+          <select
+            value={cpnBank}
+            onChange={(e) => setCpnBank(e.target.value)}
+            className="rounded-xl px-3 py-2 text-xs"
+            style={{ background: 'var(--bg)', border: '1px solid var(--border)', color: 'var(--ink)' }}
+          >
+            {[
+              'Bankkart (Ziraat)',
+              'Paraf (Halkbank)',
+              'Bonus',
+              'World',
+              'Maximum',
+              'Axess',
+              'Trendyol',
+              'Hepsiburada',
+              'Amazon',
+              'Yemeksepeti',
+              'Genel',
+            ].map((b) => (
+              <option key={b} value={b}>
+                {b}
+              </option>
+            ))}
+          </select>
+          <input
+            value={cpnTitle}
+            onChange={(e) => setCpnTitle(e.target.value)}
+            placeholder="Kampanya / Kupon başlığı"
+            className="sm:col-span-2 rounded-xl px-3 py-2 text-xs"
+            style={{ background: 'var(--bg)', border: '1px solid var(--border)', color: 'var(--ink)' }}
+          />
+          <input
+            value={cpnCode}
+            onChange={(e) => setCpnCode(e.target.value.toUpperCase())}
+            placeholder="KOD (opsiyonel)"
+            className="rounded-xl px-3 py-2 text-xs font-mono-num"
+            style={{ background: 'var(--bg)', border: '1px solid var(--border)', color: 'var(--ink)' }}
+          />
+          <input
+            type="date"
+            value={cpnExp}
+            onChange={(e) => setCpnExp(e.target.value)}
+            className="rounded-xl px-3 py-2 text-xs"
+            style={{ background: 'var(--bg)', border: '1px solid var(--border)', color: 'var(--ink)' }}
+          />
+          <button
+            type="submit"
+            className="px-4 py-2 rounded-xl text-xs font-bold cursor-pointer"
+            style={{ background: 'var(--accent)', color: 'var(--accent-ink)' }}
+          >
+            + Ekle
+          </button>
+        </form>
+
+        <div className="flex flex-wrap gap-1.5">
+          {['Tümü', 'Bankkart (Ziraat)', 'Paraf (Halkbank)', 'Bonus', 'World', 'Maximum', 'Trendyol', 'Hepsiburada', 'Amazon'].map(
+            (f) => (
+              <button
+                key={f}
+                type="button"
+                onClick={() => setCouponFilter(f)}
+                className="px-3 py-1 rounded-full text-[11px] font-semibold cursor-pointer"
+                style={{
+                  background: couponFilter === f ? 'var(--ink)' : 'var(--surface-2)',
+                  color: couponFilter === f ? 'var(--bg)' : 'var(--muted)',
+                }}
+              >
+                {f}
+              </button>
+            )
+          )}
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-2.5">
+          {coupons
+            .filter((c) => couponFilter === 'Tümü' || c.bank_or_site === couponFilter)
+            .map((c) => (
+              <div
+                key={c.id}
+                className="p-3.5 rounded-2xl flex flex-col justify-between gap-2"
+                style={{ background: 'var(--surface-2)', border: '1px solid var(--border)' }}
+              >
+                <div className="space-y-1">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-500/20 text-emerald-300">
+                      {c.bank_or_site}
+                    </span>
+                    {c.expires_at && (
+                      <span className="text-[10px]" style={{ color: 'var(--muted)' }}>
+                        Son: {c.expires_at}
+                      </span>
+                    )}
+                  </div>
+                  <div className="text-xs font-bold">{c.title}</div>
+                  {c.discount_text && (
+                    <div className="text-[11px]" style={{ color: 'var(--muted)' }}>
+                      {c.discount_text}
+                    </div>
+                  )}
+                </div>
+                <div className="flex items-center justify-between gap-2 pt-1">
+                  {c.code ? (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        navigator.clipboard?.writeText(c.code);
+                        onToast(`Kod kopyalandı: ${c.code}`);
+                      }}
+                      className="px-3 py-1 rounded-lg font-mono-num text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+                      style={{ background: 'var(--bg)', border: '1px dashed var(--accent)', color: 'var(--accent)' }}
+                    >
+                      {c.code} <Copy className="w-3 h-3" />
+                    </button>
+                  ) : c.url ? (
+                    <button
+                      type="button"
+                      onClick={() => api.openExternal(c.url)}
+                      className="px-3 py-1 rounded-lg text-[11px] font-semibold flex items-center gap-1 cursor-pointer"
+                      style={{ background: 'var(--ink)', color: 'var(--bg)' }}
+                    >
+                      Kampanyaya Git <ExternalLink className="w-3 h-3" />
+                    </button>
+                  ) : (
+                    <span />
+                  )}
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      await api.deleteCoupon(c.id);
+                      load();
+                    }}
+                    className="p-1 rounded-lg opacity-60 hover:opacity-100 text-rose-400 cursor-pointer"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              </div>
+            ))}
         </div>
       </div>
     </div>
