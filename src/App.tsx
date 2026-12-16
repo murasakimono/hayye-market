@@ -50,7 +50,9 @@ import { GroupHub } from './components/GroupHub';
 import { GuideModal } from './components/GuideModal';
 import { PublicListView } from './components/PublicListView';
 import { ScreenshotFinderModal } from './components/ScreenshotFinderModal';
+import { SizeChartPanel, isFashionProduct } from './components/SizeChartPanel';
 import { SuperDiscover } from './components/SuperDiscover';
+import { UrlPreviewModal, type UrlPreviewData } from './components/UrlPreviewModal';
 import { VaultFinanceHub } from './components/VaultFinanceHub';
 import { extractAmbientColor } from './colorExtract';
 import { CommandPalette, PaletteIcons } from './components/CommandPalette';
@@ -211,6 +213,10 @@ export default function App() {
   const [showScreenshotFinder, setShowScreenshotFinder] = useState(false);
   const [showCompare, setShowCompare] = useState(false);
   const [showMobileDrawer, setShowMobileDrawer] = useState(false);
+  const [discoverView, setDiscoverView] = useState<'showcase' | 'telegram' | 'flights' | 'aktuel' | 'dh'>('showcase');
+  const [urlPreviewOpen, setUrlPreviewOpen] = useState(false);
+  const [urlPreviewLoading, setUrlPreviewLoading] = useState(false);
+  const [urlPreviewData, setUrlPreviewData] = useState<UrlPreviewData | null>(null);
   const [showGuide, setShowGuide] = useState<boolean>(() => {
     try {
       return !localStorage.getItem('hayye_guide_seen');
@@ -691,20 +697,27 @@ export default function App() {
     e.preventDefault();
     const q = query.trim();
     if (!q) return;
-    const targetFolder = activeFolder ?? 1;
     if (q.startsWith('http://') || q.startsWith('https://')) {
-      setSearching(true);
+      setShowCandidates(false);
+      setUrlPreviewOpen(true);
+      setUrlPreviewLoading(true);
+      setUrlPreviewData(null);
       try {
-        const pid = await api.trackFromUrl(targetFolder, q);
-        setQuery('');
-        setShowCandidates(false);
-        await loadAll();
-        setSelectedId(pid);
-        notify('Ürün analiz edilip galeriye eklendi.');
+        const prev = await api.previewUrl(q);
+        setUrlPreviewData(prev);
       } catch (err) {
-        notify(String(err));
+        setUrlPreviewData({
+          ok: false,
+          waf_site: true,
+          url: q,
+          store_name: 'Mağaza',
+          title: q.slice(0, 80),
+          price_try: 0,
+          image_url: '',
+          note: `Önizleme alınamadı (${String(err)}). Onaylarsan arka planda eklenecek.`,
+        });
       } finally {
-        setSearching(false);
+        setUrlPreviewLoading(false);
       }
       return;
     }
@@ -1909,10 +1922,41 @@ export default function App() {
         ) : activeTab === 'games' ? (
           <GamesHub isAdmin={currentUser.role === 'admin'} onToast={notify} />
         ) : activeTab === 'discover' ? (
-          <div className="space-y-6">
-            {/* Süper Keşfet: Telegram + Aktüel + DonanımHaber */}
-            <SuperDiscover isAdmin={currentUser.role === 'admin'} onToast={notify} onProductAdded={loadAll} />
+          <div className="space-y-5">
+            {/* Tek Temiz Keşfet Sekme Çubuğu */}
+            <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-1">
+              {([
+                { id: 'showcase', label: '🔥 Fırsat Vitrini & Yaklaşanlar' },
+                { id: 'telegram', label: '📡 Telegram (7 Kanal)' },
+                { id: 'flights', label: '✈️ Uçuş & Tatil' },
+                { id: 'aktuel', label: '🛒 BİM / A101 / ŞOK' },
+                { id: 'dh', label: '🔥 DonanımHaber' },
+              ] as const).map((tab) => (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => setDiscoverView(tab.id)}
+                  className="shrink-0 px-3.5 py-2 rounded-full text-xs font-semibold cursor-pointer transition"
+                  style={
+                    discoverView === tab.id
+                      ? { background: 'var(--accent)', color: 'var(--accent-ink)' }
+                      : { background: 'var(--surface-2)', border: '1px solid var(--border)', color: 'var(--ink)' }
+                  }
+                >
+                  {tab.label}
+                </button>
+              ))}
+            </div>
 
+            {discoverView !== 'showcase' ? (
+              <SuperDiscover
+                isAdmin={currentUser.role === 'admin'}
+                onToast={notify}
+                onProductAdded={loadAll}
+                controlledSub={discoverView}
+              />
+            ) : (
+            <div className="space-y-6">
             {/* Price Range + Keyword Live Filter & Market Search */}
             <form
               onSubmit={handleDiscoverRangeSearch}
@@ -2155,13 +2199,15 @@ export default function App() {
                         >
                           + Koleksiyon
                         </button>
-                        <button
-                          onClick={() => handleSaveDiscover(d, true)}
-                          className="flex-1 py-2 px-2.5 rounded-xl text-[11px] font-semibold cursor-pointer transition"
-                          style={{ background: 'var(--surface-2)', border: '1px solid var(--border)' }}
-                        >
-                          ♥ İlayda’ya Sor
-                        </button>
+                        {hasPartner && (
+                          <button
+                            onClick={() => handleSaveDiscover(d, true)}
+                            className="flex-1 py-2 px-2.5 rounded-xl text-[11px] font-semibold cursor-pointer transition"
+                            style={{ background: 'var(--surface-2)', border: '1px solid var(--border)' }}
+                          >
+                            ♥ {currentUser.role === 'admin' ? 'İlayda’ya Sor' : 'Metehan’a Sor'}
+                          </button>
+                        )}
                         <button
                           onClick={() => api.openExternal(d.url)}
                           className="p-2 rounded-xl cursor-pointer"
@@ -2175,6 +2221,8 @@ export default function App() {
                   </motion.div>
                 ))}
               </div>
+            )}
+            </div>
             )}
           </div>
         ) : displayedList.length === 0 ? (
@@ -2688,6 +2736,15 @@ export default function App() {
                         {waveInfo.advice}
                       </div>
                     </div>
+                  )}
+
+                  {/* Kıyafet / Ayakkabı Beden Tablosu */}
+                  {isFashionProduct(selected.title, selected.primary_url, selected.folder_name, selected.sizes.length > 0) && (
+                    <SizeChartPanel
+                      title={selected.title}
+                      url={selected.primary_url}
+                      folderName={selected.folder_name}
+                    />
                   )}
 
                   {/* İstek Listesi Etiketi & Kişisel Not */}
@@ -3515,6 +3572,31 @@ export default function App() {
         onClose={() => setShowCompare(false)}
         products={products}
         rates={rates}
+      />
+
+      <UrlPreviewModal
+        open={urlPreviewOpen}
+        loading={urlPreviewLoading}
+        preview={urlPreviewData}
+        folders={folders}
+        defaultFolderId={activeFolder ?? folders[0]?.id ?? 1}
+        onCancel={() => {
+          setUrlPreviewOpen(false);
+          setUrlPreviewData(null);
+        }}
+        onConfirm={async ({ folderId, wishTag, personalNote }) => {
+          if (!urlPreviewData) return;
+          const pid = await api.trackFromUrl(folderId, urlPreviewData.url);
+          if (pid && (wishTag || personalNote)) {
+            await api.updateProductWish(pid, wishTag, personalNote).catch(() => {});
+          }
+          setQuery('');
+          setUrlPreviewOpen(false);
+          setUrlPreviewData(null);
+          await loadAll();
+          if (pid) setSelectedId(pid);
+          notify('Ürün listene eklendi!');
+        }}
       />
 
       {/* Mobile Clean 5-Tab Bottom Bar (< 640px) */}

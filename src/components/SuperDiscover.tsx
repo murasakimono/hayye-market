@@ -7,10 +7,13 @@ interface Props {
   isAdmin: boolean;
   onToast: (msg: string) => void;
   onProductAdded: () => void;
+  controlledSub?: 'telegram' | 'flights' | 'aktuel' | 'dh';
 }
 
-export const SuperDiscover: React.FC<Props> = ({ isAdmin, onToast, onProductAdded }) => {
-  const [sub, setSub] = useState<'telegram' | 'flights' | 'aktuel' | 'dh'>('telegram');
+export const SuperDiscover: React.FC<Props> = ({ isAdmin, onToast, onProductAdded, controlledSub }) => {
+  const [internalSub, setInternalSub] = useState<'telegram' | 'flights' | 'aktuel' | 'dh'>('telegram');
+  const sub = controlledSub ?? internalSub;
+  const setSub = setInternalSub;
   const [tgDeals, setTgDeals] = useState<any[]>([]);
   const [tgChannels, setTgChannels] = useState<any[]>([]);
   const [aktuel, setAktuel] = useState<any[]>([]);
@@ -51,6 +54,7 @@ export const SuperDiscover: React.FC<Props> = ({ isAdmin, onToast, onProductAdde
 
   return (
     <div className="space-y-4">
+      {!controlledSub && (
       <div className="flex flex-wrap items-center gap-2">
         {([
           { id: 'telegram', label: '📡 Telegram İndirimleri (7 Kanal)', icon: Send },
@@ -73,6 +77,7 @@ export const SuperDiscover: React.FC<Props> = ({ isAdmin, onToast, onProductAdde
           </button>
         ))}
       </div>
+      )}
 
       {/* Uçuş & Vizesiz Tatil Radarı + Hızlı Bilet Arama */}
       {sub === 'flights' && (

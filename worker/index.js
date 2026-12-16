@@ -11,7 +11,7 @@ import {
 } from "./extras.js";
 import { handleV6Routes } from "./v6.js";
 
-const VERSION = "6.1.1";
+const VERSION = "6.2.0";
 const PUBLIC_ORIGIN = "https://hayyemarket.com";
 
 const DEFAULT_SETTINGS = {
@@ -1267,14 +1267,94 @@ export default {
         if (method === "GET" && path === "/api/discover-archive") {
           return json((await env.DB.prepare("SELECT * FROM discover_archive ORDER BY seen_at DESC LIMIT 80").all()).results || []);
         }
+        if (method === "POST" && path === "/api/preview-url") {
+          const body = await request.json();
+          const targetUrl = String(body.url || "").trim();
+          if (!targetUrl.startsWith("http")) return json({ error: "Geçerli bir link girin." }, 400);
+          let host = "";
+          try { host = new URL(targetUrl).hostname.replace(/^www\./, ""); } catch {}
+          const waf = isWafHost(targetUrl);
+          if (waf) {
+            // Try gentle OG preview, fallback gracefully to Brave queue note
+            const p = await scrapeLayer1Cloud(targetUrl);
+            return json({
+              ok: p.ok,
+              waf_site: true,
+              url: targetUrl,
+              store_name: host || p.store_name || "Mağaza",
+              title: p.title && p.title !== host ? p.title : `${host} ürünü`,
+              price_try: p.price_try || 0,
+              image_url: p.image_url || "",
+              note: p.ok
+                ? "Fiyat ve fotoğraf önizlendi."
+                : "Bu site WAF korumalı; onaylayınca PC/Brave eklentisi arka planda güncel fiyat ve fotoğrafı çekecek.",
+            });
+          }
+          const p = await scrapeLayer1Cloud(targetUrl);
+          return json({
+            ok: p.ok,
+            waf_site: false,
+            url: targetUrl,
+            store_name: host || p.store_name || "Mağaza",
+            title: p.title || host || "Yeni Ürün",
+            price_try: p.price_try || 0,
+            image_url: p.image_url || "",
+            note: p.ok
+              ? "Fiyat ve fotoğraf canlı okundu."
+              : "Fiyat doğrudan okunamadı; onaylayınca PC/Brave motoru arka planda tamamlayacak.",
+          });
+        }
+
         if (method === "GET" && path === "/api/discover") {
-          const rows = (await env.DB.prepare("SELECT * FROM discover_archive ORDER BY seen_at DESC LIMIT 40").all()).results || [];
-          return json(rows.map((r) => ({
-            id: r.deal_id, title: r.title, brand: r.brand, category: r.category,
-            price_try: Number(r.price_try), drop_pct: Number(r.drop_pct), image_url: "",
-            url: r.url, source: "Bulut Arşiv", offer_count: 1, heat_score: 75,
-            is_flash_error: false, is_new: false, badge: r.drop_pct ? `-%${Math.round(r.drop_pct)}` : "FIRSAT",
-          })));
+          const [archRes, tgRes] = await Promise.all([
+            env.DB.prepare("SELECT * FROM discover_archive ORDER BY seen_at DESC LIMIT 30").all(),
+            env.DB.prepare("SELECT * FROM telegram_deals WHERE channel != 'ucuz_ucak' AND price_try > 0 ORDER BY posted_at DESC LIMIT 30").all(),
+          ]);
+          const archItems = (archRes.results || []).map((r) => ({
+            id: r.deal_id,
+            title: r.title,
+            brand: r.brand,
+            category: r.category || "tech",
+            price_try: Number(r.price_try),
+            drop_pct: Number(r.drop_pct || 15),
+            image_url: "",
+            url: r.url,
+            source: "Fırsat Arşivi",
+            offer_count: 1,
+            heat_score: 82,
+            is_flash_error: Number(r.drop_pct || 0) >= 35,
+            is_new: false,
+            badge: r.drop_pct ? `-%${Math.round(r.drop_pct)}` : "FIRSAT",
+          }));
+          const tgItems = (tgRes.results || []).map((t) => {
+            const title = String(t.title || "");
+            const cat = /zara|nike|adidas|ayakkabı|kazak|ceket|tişört|giyim/i.test(title)
+              ? "fashion"
+              : /parfüm|sephora|gratis|krem|makyaj|kozmetik/i.test(title)
+              ? "cosmetics"
+              : /airfryer|dyson|kahve|süpürge|mutfak|blender/i.test(title)
+              ? "home"
+              : "tech";
+            const pctM = title.match(/%\s*(\d{1,2})/);
+            const drop = pctM ? Number(pctM[1]) : 20;
+            return {
+              id: `tg-${t.id}`,
+              title: title.slice(0, 110),
+              brand: t.channel_label || `@${t.channel}`,
+              category: cat,
+              price_try: Number(t.price_try || 0),
+              drop_pct: drop,
+              image_url: t.image_url || "",
+              url: t.url || `https://t.me/s/${t.channel}`,
+              source: `@${t.channel}`,
+              offer_count: 1,
+              heat_score: 88,
+              is_flash_error: drop >= 35,
+              is_new: true,
+              badge: `-%${drop}`,
+            };
+          });
+          return json([...tgItems, ...archItems]);
         }
         if (method === "GET" && path === "/api/events") {
           const voteWs = activeUser.role === "partner" && activeUser.partner_workspace_id ? Number(activeUser.partner_workspace_id) : activeUser.id;

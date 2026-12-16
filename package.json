@@ -1,13 +1,14 @@
 {
   "name": "hayye-market",
   "private": true,
-  "version": "6.1.1",
+  "version": "6.2.0",
   "type": "module",
   "scripts": {
     "dev": "vite",
     "build": "tsc && vite build",
     "preview": "vite preview",
-    "tauri": "tauri"
+    "tauri": "tauri",
+    "qa": "node scripts/qa_audit.mjs"
   },
   "dependencies": {
     "@tauri-apps/api": "^2.2.0",

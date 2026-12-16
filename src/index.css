@@ -96,6 +96,25 @@
   --orb-3: rgba(16, 185, 129, 0.14);
 }
 
+[data-theme="rose-anthracite"] {
+  --bg: #16171B;
+  --surface: rgba(30, 32, 38, 0.84);
+  --surface-solid: #1E2026;
+  --surface-2: rgba(230, 164, 180, 0.075);
+  --ink: #F5F0F2;
+  --muted: #9A9EA8;
+  --accent: #E6A4B4;
+  --accent-ink: #1B1216;
+  --accent-2: #C89FA8;
+  --danger: #FB7185;
+  --border: rgba(230, 164, 180, 0.14);
+  --border-strong: rgba(230, 164, 180, 0.26);
+  --glass: rgba(26, 28, 34, 0.84);
+  --orb-1: rgba(230, 164, 180, 0.20);
+  --orb-2: rgba(168, 130, 148, 0.16);
+  --orb-3: rgba(110, 114, 128, 0.15);
+}
+
 @layer base {
   html, body {
     max-width: 100vw;

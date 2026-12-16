@@ -3,7 +3,8 @@ export type ThemeId =
   | 'noir-velvet'
   | 'atelier-ivory'
   | 'arctic-frost'
-  | 'midnight-botanical';
+  | 'midnight-botanical'
+  | 'rose-anthracite';
 
 export interface ThemeDef {
   id: ThemeId;
@@ -48,6 +49,13 @@ export const THEMES: ThemeDef[] = [
     subtitle: 'Orman yeşili & sıcak kehribar',
     isLight: false,
     swatch: ['#08100D', '#34D399', '#D97706'],
+  },
+  {
+    id: 'rose-anthracite',
+    name: 'Rose Anthracite',
+    subtitle: 'Mat antrasit & yumuşak toz pembe',
+    isLight: false,
+    swatch: ['#16171B', '#E6A4B4', '#C89FA8'],
   },
 ];
 

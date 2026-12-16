@@ -471,4 +471,17 @@ export const api = {
     url?: string;
   }) => httpJson<{ ok: boolean }>('/api/coupons', { method: 'POST', body: JSON.stringify(payload) }),
   deleteCoupon: (id: number) => httpJson<{ ok: boolean }>(`/api/coupons/${id}`, { method: 'DELETE' }),
+
+  // v6.2.0 — Link Önizleme & Onay
+  previewUrl: (url: string) =>
+    httpJson<{
+      ok: boolean;
+      waf_site: boolean;
+      url: string;
+      store_name: string;
+      title: string;
+      price_try: number;
+      image_url: string;
+      note: string;
+    }>('/api/preview-url', { method: 'POST', body: JSON.stringify({ url }) }),
 };
