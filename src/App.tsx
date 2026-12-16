@@ -924,38 +924,43 @@ export default function App() {
             api.windowToggleMaximize().catch(() => {});
           }
         }}
-        className="sticky top-0 z-30 px-3 sm:px-5 pb-3 safe-top glass-panel select-none"
-        style={{ borderLeft: 'none', borderRight: 'none', borderTop: 'none' }}
+        className="sticky top-0 z-30 px-3 sm:px-5 pb-2.5 sm:pb-3 safe-top select-none"
+        style={{
+          background: 'color-mix(in srgb, var(--surface-solid) 95%, transparent)',
+          borderBottom: '1px solid var(--border)',
+        }}
       >
-        <div className="max-w-[1440px] mx-auto flex flex-wrap md:flex-nowrap items-center justify-between gap-2.5 sm:gap-4">
+        <div className="max-w-[1440px] mx-auto flex flex-wrap md:flex-nowrap items-center justify-between gap-2 sm:gap-4">
           {/* Brand */}
-          <div className="flex items-center gap-2.5 sm:gap-3 shrink-0">
+          <div className="flex items-center gap-2 sm:gap-3 shrink-0 min-w-0">
             <motion.img
               whileHover={{ rotate: -4, scale: 1.06 }}
               transition={{ type: 'spring', stiffness: 400, damping: 20 }}
               src="/hayye-icon.png"
               alt="Hayye Market"
-              className="w-8 h-8 sm:w-10 sm:h-10 rounded-xl shadow-lg"
+              className="w-8 h-8 sm:w-10 sm:h-10 rounded-xl shadow-lg shrink-0"
               style={{ border: '1px solid var(--border-strong)' }}
             />
-            <div>
-              <div className="font-editorial text-xl sm:text-2xl leading-none tracking-tight">Hayye Market</div>
-              <div className="flex items-center gap-2 mt-0.5 text-[10px] font-mono-num" style={{ color: 'var(--muted)' }}>
+            <div className="min-w-0">
+              <div className="font-editorial text-lg sm:text-2xl leading-none tracking-tight truncate">Hayye Market</div>
+              <div className="flex items-center gap-1.5 sm:gap-2 mt-0.5 text-[10px] font-mono-num" style={{ color: 'var(--muted)' }}>
                 <span className="inline-flex items-center gap-1" style={{ color: 'var(--accent)' }}>
                   <span className="w-1.5 h-1.5 rounded-full animate-pulse" style={{ background: 'var(--accent)' }} />
-                  CANLI
+                  <span className="hidden sm:inline">CANLI</span>
                 </span>
-                <span>$ {rates.usd_try.toFixed(2)}</span>
+                <span>${rates.usd_try.toFixed(1)}</span>
                 <span>Au {Math.round(rates.gold_gram_try)}₺</span>
                 {health && (
                   <>
                     <span
+                      className="hidden sm:inline"
                       title={health.pc_online ? 'PC Ev-IP Kazıyıcı Çevrimiçi' : 'PC Motoru Çevrimdışı'}
                       style={{ color: health.pc_online ? 'var(--accent)' : 'var(--muted)' }}
                     >
                       PC {health.pc_online ? '✓' : '○'}
                     </span>
                     <span
+                      className="hidden sm:inline"
                       title={health.brave_online ? 'Brave Aktif Kazıyıcı Çevrimiçi' : 'Brave Eklentisi Çevrimdışı'}
                       style={{ color: health.brave_online ? 'var(--accent)' : 'var(--muted)' }}
                     >
@@ -1108,7 +1113,7 @@ export default function App() {
             <button
               onClick={() => setShowThemeMenu((v) => !v)}
               title="Canlı Tema Değiştir (Masaüstü + Eklenti + iOS)"
-              className="px-3 py-2 rounded-full text-xs font-medium flex items-center gap-1.5 cursor-pointer transition"
+              className="hidden sm:flex px-3 py-2 rounded-full text-xs font-medium items-center gap-1.5 cursor-pointer transition"
               style={{ background: 'var(--surface-2)', border: '1px solid var(--border)' }}
             >
               <Palette className="w-3.5 h-3.5" style={{ color: 'var(--accent)' }} />
@@ -1155,7 +1160,7 @@ export default function App() {
                 setShowPalette(true);
               }}
               title="Komut Paleti: Mini HUD, Ses, Fiyat Dondur, Gizli Hediye (Ctrl+K)"
-              className="px-3 py-2 rounded-full text-xs font-medium flex items-center gap-1.5 cursor-pointer transition"
+              className="hidden sm:flex px-3 py-2 rounded-full text-xs font-medium items-center gap-1.5 cursor-pointer transition"
               style={{
                 background: showSecretOnly ? 'var(--accent)' : 'var(--surface-2)',
                 color: showSecretOnly ? 'var(--accent-ink)' : 'var(--ink)',
@@ -1201,18 +1206,18 @@ export default function App() {
                     }).catch(() => {});
                   }
                 }}
-                className="px-3 py-2 rounded-full text-xs font-semibold flex items-center gap-1.5 cursor-pointer transition"
+                className="px-2.5 sm:px-3 py-1.5 sm:py-2 rounded-full text-[11px] sm:text-xs font-semibold flex items-center gap-1.5 cursor-pointer transition max-w-[118px] sm:max-w-none"
                 style={{ background: 'var(--surface-2)', border: '1px solid var(--border)', color: 'var(--ink)' }}
               >
-                <Users className="w-3.5 h-3.5" style={{ color: 'var(--accent)' }} />
-                <span>{currentUser.display_name}</span>
-                {badges.length > 0 && <span title={badges.join(', ')}>{badges[0].split(' ')[0]}</span>}
+                <Users className="w-3.5 h-3.5 shrink-0" style={{ color: 'var(--accent)' }} />
+                <span className="truncate">{currentUser.display_name}</span>
+                {badges.length > 0 && <span className="shrink-0" title={badges.join(', ')}>{badges[0].split(' ')[0]}</span>}
               </button>
 
               {showProfileMenu && (
                 <div
                   onMouseDown={(e) => e.stopPropagation()}
-                  className="absolute right-0 top-12 w-80 max-w-[92vw] p-4 rounded-2xl glass-card shadow-2xl z-50 space-y-3"
+                  className="fixed left-3 right-3 top-24 sm:absolute sm:left-auto sm:right-0 sm:top-12 sm:w-80 p-4 rounded-2xl glass-card shadow-2xl z-50 space-y-3"
                   style={{ background: 'var(--surface-solid)', border: '1px solid var(--border)' }}
                 >
                   <div className="flex items-center justify-between">
@@ -1484,12 +1489,12 @@ export default function App() {
 
           {(activeTab === 'gallery' || activeTab === 'shared') && (
             <div className="flex flex-wrap items-center gap-2">
-              {(currentUser.role === 'admin' || currentUser.role === 'partner') && (
+              {currentUser.role === 'admin' && (
                 <div className="flex items-center gap-1 p-1 rounded-full" style={{ background: 'var(--surface-2)', border: '1px solid var(--border)' }}>
                   {([
                     { id: 'all', label: 'Tümü' },
                     { id: 'mine', label: 'Benimkiler' },
-                    { id: 'partner', label: currentUser.role === 'admin' ? 'İlayda' : 'Metehan' },
+                    { id: 'partner', label: 'İlayda' },
                   ] as const).map((opt) => (
                     <button
                       key={opt.id}

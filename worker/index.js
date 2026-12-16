@@ -11,7 +11,7 @@ import {
 } from "./extras.js";
 import { handleV6Routes } from "./v6.js";
 
-const VERSION = "6.1.0";
+const VERSION = "6.1.1";
 const PUBLIC_ORIGIN = "https://hayyemarket.com";
 
 const DEFAULT_SETTINGS = {
@@ -115,9 +115,8 @@ async function getVisibleWorkspaces(db, user) {
   if (user.role === "admin") {
     const partners = (await db.prepare("SELECT id FROM users WHERE partner_workspace_id = ?1").bind(user.id).all()).results || [];
     for (const p of partners) ids.add(Number(p.id));
-  } else if (user.role === "partner" && user.partner_workspace_id) {
-    ids.add(Number(user.partner_workspace_id));
   }
+  // Partner (İlayda) ve diğer üyeler yalnızca kendi ürünlerini görür; admin (Metehan) partnerinkini de görebilir.
   return Array.from(ids);
 }
 
@@ -152,29 +151,24 @@ let cachedRatesAt = 0;
 async function fetchMarketRates() {
   const now = Date.now();
   if (cachedRates && now - cachedRatesAt < 10 * 60 * 1000) return cachedRates;
-  let usd = 35.2;
-  let eur = 38.4;
-  let xauUsd = 2680.0;
+  let usd = 51.28;
+  let eur = 54.93;
+  let goldGram = 6032;
   try {
-    const r = await fetch("https://api.frankfurter.app/latest?from=TRY&to=USD,EUR");
+    const r = await fetch("https://finans.truncgil.com/v4/today.json", {
+      headers: { "User-Agent": "HayyeMarket/6.1" },
+    });
     if (r.ok) {
       const j = await r.json();
-      if (j?.rates?.USD > 0) usd = 1 / j.rates.USD;
-      if (j?.rates?.EUR > 0) eur = 1 / j.rates.EUR;
-    }
-  } catch {}
-  try {
-    const r = await fetch("https://data-asg.goldprice.org/dbXRates/USD");
-    if (r.ok) {
-      const j = await r.json();
-      const oz = j?.items?.[0]?.xauPrice;
-      if (oz > 1000) xauUsd = oz;
+      if (Number(j?.USD?.Selling) > 0) usd = Number(j.USD.Selling);
+      if (Number(j?.EUR?.Selling) > 0) eur = Number(j.EUR.Selling);
+      if (Number(j?.GRA?.Selling) > 0) goldGram = Number(j.GRA.Selling);
     }
   } catch {}
   cachedRates = {
     usd_try: Math.round(usd * 100) / 100,
     eur_try: Math.round(eur * 100) / 100,
-    gold_gram_try: Math.round((xauUsd / 31.1035) * usd),
+    gold_gram_try: Math.round(goldGram),
     updated_at: new Date().toISOString(),
   };
   cachedRatesAt = now;

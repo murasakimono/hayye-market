@@ -112,7 +112,7 @@
 }
 
 .safe-top {
-  padding-top: max(10px, env(safe-area-inset-top));
+  padding-top: max(12px, env(safe-area-inset-top));
 }
 
 .safe-bottom {
