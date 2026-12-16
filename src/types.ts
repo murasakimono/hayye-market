@@ -142,6 +142,26 @@ export interface ProductDetail {
   last_scrape_at?: string;
   last_scrape_source?: string;
   model_code?: string;
+  workspace_id?: number;
+  owner_name?: string;
+}
+
+export interface AuthUser {
+  id: number;
+  username: string;
+  display_name: string;
+  role: 'admin' | 'partner' | 'user' | string;
+  partner_workspace_id: number | null;
+}
+
+export interface InviteCode {
+  code: string;
+  role: string;
+  partner_workspace_id: number | null;
+  max_uses: number;
+  used_count: number;
+  note: string;
+  created_at: string;
 }
 
 export interface HealthStatus {

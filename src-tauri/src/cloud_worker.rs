@@ -1,7 +1,7 @@
 use crate::scraper_engine;
 use std::time::{Duration, Instant};
 
-const CLOUD_BASE: &str = "https://hayye-market.kami-metehan.workers.dev";
+const CLOUD_BASE: &str = "https://hayyemarket.com";
 
 pub fn spawn_cloud_worker() {
     tauri::async_runtime::spawn(async move {

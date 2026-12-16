@@ -1,5 +1,5 @@
 const BRIDGE = 'http://127.0.0.1:47821';
-const CLOUD = 'https://hayye-market.kami-metehan.workers.dev';
+const CLOUD = 'https://hayyemarket.com';
 let pageProduct = null;
 const selectedSizes = new Set();
 
@@ -60,7 +60,7 @@ async function startVisualPicker() {
         const img = document.querySelector('meta[property="og:image"]')?.content || '';
         const store = location.hostname.replace(/^www\./,'').split('.')[0];
         const payload = { title, url: location.href, primary_url: location.href, price_try: price, store_name: store, image_url: img, custom_css_selector: sel, source: 'brave_picker' };
-        await fetch('https://hayye-market.kami-metehan.workers.dev/api/sync/push', {
+        await fetch('https://hayyemarket.com/api/sync/push', {
           method: 'POST', headers: {'Content-Type':'application/json'},
           body: JSON.stringify({ products: [payload] })
         }).catch(() => {});

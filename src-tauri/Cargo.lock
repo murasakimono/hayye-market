@@ -1430,7 +1430,7 @@ dependencies = [
 
 [[package]]
 name = "hayye-market"
-version = "5.0.0"
+version = "5.1.0"
 dependencies = [
  "chrono",
  "regex",

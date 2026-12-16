@@ -37,6 +37,7 @@ import {
   Zap,
 } from 'lucide-react';
 import { api, isTauri } from './api';
+import { AuthGate } from './components/AuthGate';
 import { extractAmbientColor } from './colorExtract';
 import { CommandPalette, PaletteIcons } from './components/CommandPalette';
 import { OdometerPrice } from './components/OdometerPrice';
@@ -51,11 +52,13 @@ import {
 import { sound } from './sound';
 import { THEMES, applyThemeToDom } from './themes';
 import {
+  type AuthUser,
   type DiscoverArchiveItem,
   type DiscoverItem,
   type EventItem,
   type FolderItem,
   type HealthStatus,
+  type InviteCode,
   type MarketRates,
   type ProductDetail,
   type SearchCandidate,
@@ -181,6 +184,13 @@ export default function App() {
   const [sniperQuery, setSniperQuery] = useState('');
   const [sniperPlatform, setSniperPlatform] = useState('Sahibinden');
   const [sniperMaxPrice, setSniperMaxPrice] = useState('');
+  const [authChecked, setAuthChecked] = useState(false);
+  const [needsSetup, setNeedsSetup] = useState(false);
+  const [currentUser, setCurrentUser] = useState<AuthUser | null>(null);
+  const [showProfileMenu, setShowProfileMenu] = useState(false);
+  const [invites, setInvites] = useState<InviteCode[]>([]);
+  const [registeredUsers, setRegisteredUsers] = useState<AuthUser[]>([]);
+  const [ownerFilter, setOwnerFilter] = useState<'all' | 'mine' | 'partner'>('all');
   const searchRef = useRef<HTMLInputElement>(null);
 
   // Modals & tools
@@ -243,9 +253,21 @@ export default function App() {
   };
 
   useEffect(() => {
+    api
+      .getAuthStatus()
+      .then((st) => {
+        setNeedsSetup(st.needs_setup);
+        setCurrentUser(st.user);
+        setAuthChecked(true);
+        if (st.user) {
+          loadAll();
+        }
+      })
+      .catch(() => setAuthChecked(true));
     api.getMarketRates().then(setRates).catch(() => {});
-    loadAll();
-    const timer = setInterval(loadAll, 20000);
+    const timer = setInterval(() => {
+      loadAll();
+    }, 20000);
     // Live SSE real-time sync (Tauri desktop local bridge)
     let es: EventSource | null = null;
     if (isTauri()) try {
@@ -784,7 +806,37 @@ export default function App() {
       ? moodProducts
       : folderProducts;
 
+  const filteredByOwner = useMemo(() => {
+    if (!currentUser || ownerFilter === 'all') return displayedList;
+    if (ownerFilter === 'mine') {
+      return displayedList.filter((p) => (p.workspace_id ?? 1) === currentUser.id);
+    }
+    return displayedList.filter((p) => (p.workspace_id ?? 1) !== currentUser.id);
+  }, [displayedList, currentUser, ownerFilter]);
+
   const waveInfo = selected ? inditexWaveHint(selected) : null;
+
+  if (!authChecked) {
+    return (
+      <div className="min-h-screen flex items-center justify-center text-xs" style={{ background: '#080A0D', color: '#8F96A3' }}>
+        Hayye Market yükleniyor...
+      </div>
+    );
+  }
+
+  if (needsSetup || !currentUser) {
+    return (
+      <AuthGate
+        needsSetup={needsSetup}
+        onAuthenticated={(u) => {
+          setCurrentUser(u);
+          setNeedsSetup(false);
+          setAuthChecked(true);
+          setTimeout(() => loadAll(), 50);
+        }}
+      />
+    );
+  }
 
   return (
     <div className="min-h-screen flex flex-col pb-28 relative">
@@ -1051,6 +1103,107 @@ export default function App() {
               {currency === 'GOLD' ? 'ALTIN' : currency}
             </button>
 
+            {/* User Profile & Admin Invites */}
+            <div className="relative">
+              <button
+                type="button"
+                onClick={() => {
+                  const next = !showProfileMenu;
+                  setShowProfileMenu(next);
+                  if (next && currentUser?.role === 'admin') {
+                    api.getInvites().then((d) => {
+                      setInvites(d.invites);
+                      setRegisteredUsers(d.users);
+                    }).catch(() => {});
+                  }
+                }}
+                className="px-3 py-2 rounded-full text-xs font-semibold flex items-center gap-1.5 cursor-pointer transition"
+                style={{ background: 'var(--surface-2)', border: '1px solid var(--border)', color: 'var(--ink)' }}
+              >
+                <Users className="w-3.5 h-3.5" style={{ color: 'var(--accent)' }} />
+                <span>{currentUser.display_name}</span>
+              </button>
+
+              {showProfileMenu && (
+                <div
+                  onMouseDown={(e) => e.stopPropagation()}
+                  className="absolute right-0 top-12 w-80 p-4 rounded-2xl glass-card shadow-2xl z-50 space-y-3"
+                  style={{ background: 'var(--surface-solid)', border: '1px solid var(--border)' }}
+                >
+                  <div className="flex items-center justify-between">
+                    <div>
+                      <div className="text-sm font-semibold">{currentUser.display_name}</div>
+                      <div className="text-[11px]" style={{ color: 'var(--muted)' }}>
+                        @{currentUser.username} • {currentUser.role === 'admin' ? 'Yönetici' : currentUser.role === 'partner' ? 'Partner' : 'Üye'}
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        await api.logout();
+                        setShowProfileMenu(false);
+                        setCurrentUser(null);
+                      }}
+                      className="px-2.5 py-1 rounded-full text-[11px] font-semibold bg-rose-500/20 text-rose-300 cursor-pointer"
+                    >
+                      Çıkış Yap
+                    </button>
+                  </div>
+
+                  {currentUser.role === 'admin' && (
+                    <div className="pt-2 space-y-2" style={{ borderTop: '1px solid var(--border)' }}>
+                      <div className="flex items-center justify-between">
+                        <span className="text-[11px] font-semibold" style={{ color: 'var(--accent)' }}>
+                          Davet Kodları ({registeredUsers.length} üye)
+                        </span>
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            const r = await api.createInvite({ role: 'user', max_uses: 5, note: 'Yeni arkadaş kodu' });
+                            const d = await api.getInvites();
+                            setInvites(d.invites);
+                            setRegisteredUsers(d.users);
+                            notify(`Yeni davet kodu: ${r.code}`);
+                          }}
+                          className="text-[10px] px-2 py-0.5 rounded-full cursor-pointer"
+                          style={{ background: 'var(--surface-2)', border: '1px solid var(--border)' }}
+                        >
+                          + Yeni Kod
+                        </button>
+                      </div>
+                      <div className="space-y-1.5 max-h-40 overflow-y-auto">
+                        {invites.map((inv) => (
+                          <div
+                            key={inv.code}
+                            className="px-2.5 py-1.5 rounded-xl flex items-center justify-between gap-2 text-[11px]"
+                            style={{ background: 'var(--surface-2)' }}
+                          >
+                            <div className="min-w-0">
+                              <div className="font-mono-num font-bold truncate">{inv.code}</div>
+                              <div className="text-[10px]" style={{ color: 'var(--muted)' }}>
+                                {inv.role === 'partner' ? 'Partner' : 'Arkadaş'} • {inv.used_count}/{inv.max_uses}
+                              </div>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                navigator.clipboard?.writeText(inv.code).catch(() => {});
+                                notify(`Kopyalandı: ${inv.code}`);
+                              }}
+                              className="text-[10px] px-2 py-0.5 rounded-full cursor-pointer"
+                              style={{ background: 'color-mix(in srgb, var(--accent) 18%, transparent)', color: 'var(--accent)' }}
+                            >
+                              Kopyala
+                            </button>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+
             {/* Integrated Theme-Matched Window Controls (Desktop Only) */}
             {isTauri() && (
               <>
@@ -1223,7 +1376,31 @@ export default function App() {
           )}
 
           {(activeTab === 'gallery' || activeTab === 'shared') && (
-            <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar py-1">
+            <div className="flex flex-wrap items-center gap-2">
+              {(currentUser.role === 'admin' || currentUser.role === 'partner') && (
+                <div className="flex items-center gap-1 p-1 rounded-full" style={{ background: 'var(--surface-2)', border: '1px solid var(--border)' }}>
+                  {([
+                    { id: 'all', label: 'Tümü' },
+                    { id: 'mine', label: 'Benimkiler' },
+                    { id: 'partner', label: currentUser.role === 'admin' ? 'İlayda' : 'Metehan' },
+                  ] as const).map((opt) => (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => setOwnerFilter(opt.id)}
+                      className="px-2.5 py-1 rounded-full text-[11px] font-semibold cursor-pointer transition"
+                      style={
+                        ownerFilter === opt.id
+                          ? { background: 'var(--accent)', color: 'var(--accent-ink)' }
+                          : { color: 'var(--muted)' }
+                      }
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+              )}
+              <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar py-1">
               {[
                 { id: null as number | null, name: 'Tümü', count: products.length },
                 ...folders.map((f) => ({ id: f.id as number | null, name: f.name, count: f.item_count })),
@@ -1283,6 +1460,7 @@ export default function App() {
                   <FolderPlus className="w-3.5 h-3.5" />
                 </button>
               )}
+              </div>
             </div>
           )}
         </div>
@@ -1914,7 +2092,7 @@ export default function App() {
                 : 'grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4'
             }`}
           >
-            {displayedList.map((p, idx) => {
+            {filteredByOwner.map((p, idx) => {
               const isDip =
                 p.discount_verdict.status === 'GENUINE_DIP' || p.discount_verdict.status === 'GENUINE_DROP';
               const isFake = p.discount_verdict.status === 'INFLATED_FAKE';
@@ -2005,7 +2183,7 @@ export default function App() {
                     </div>
 
                     <span className="absolute top-3 right-3 px-2.5 py-1 rounded-full text-[10px] bg-black/50 backdrop-blur-md text-white/90 border border-white/15">
-                      {p.folder_name}
+                      {p.owner_name && p.workspace_id !== currentUser.id ? `${p.owner_name} • ` : ''}{p.folder_name}
                     </span>
 
                     <div className="absolute bottom-3 left-4 right-4 flex items-end justify-between gap-2">

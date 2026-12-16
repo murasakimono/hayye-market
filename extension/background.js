@@ -2,7 +2,7 @@
 // WAF'lı devler (Trendyol, Hepsiburada, Sahibinden, Zara, Sephora, Dolap, Passo) ve rastgele butikler için
 // Cloudflare D1 iş kuyruğunu yoklar, pasif sekmede gerçek DOM'dan fiyat/fotoğraf/beden okuyup kapatır.
 
-const CLOUD_API = "https://hayye-market.kami-metehan.workers.dev";
+const CLOUD_API = "https://hayyemarket.com";
 let busy = false;
 let lastHeartbeat = 0;
 

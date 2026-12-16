@@ -3,6 +3,11 @@ main = "worker/index.js"
 compatibility_date = "2026-01-01"
 compatibility_flags = ["nodejs_compat"]
 
+routes = [
+  { pattern = "hayyemarket.com", custom_domain = true },
+  { pattern = "www.hayyemarket.com", custom_domain = true }
+]
+
 [assets]
 directory = "./dist"
 binding = "ASSETS"

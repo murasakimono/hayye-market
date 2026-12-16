@@ -87,7 +87,7 @@ async fn track_from_candidate(
             .build()
             .unwrap_or_default();
         let _ = client
-            .post("https://hayye-market.kami-metehan.workers.dev/api/sync/push")
+            .post("https://hayyemarket.com/api/sync/push")
             .json(&serde_json::json!({
                 "products": [{
                     "folder_id": folder_id,

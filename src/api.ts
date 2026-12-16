@@ -2,11 +2,13 @@ import { invoke } from '@tauri-apps/api/core';
 import type {
   AddManualUsedRequest,
   AlertSettings,
+  AuthUser,
   DiscoverArchiveItem,
   DiscoverItem,
   EventItem,
   FolderItem,
   HealthStatus,
+  InviteCode,
   MarketRates,
   MobileAccessInfo,
   ProductDetail,
@@ -21,15 +23,26 @@ import type {
 export const isTauri = (): boolean =>
   typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
 
-const CLOUD_URL = 'https://hayye-market.kami-metehan.workers.dev';
+const CLOUD_URL = 'https://hayyemarket.com';
 // Tek Doğruluk Kaynağı (Single Source of Truth): PC de Web/iPhone da doğrudan Cloudflare D1 ile konuşur!
 const API_BASE = isTauri() ? CLOUD_URL : '';
 
+const TOKEN_KEY = 'hayye_auth_token';
+export const getAuthToken = (): string =>
+  (typeof localStorage !== 'undefined' ? localStorage.getItem(TOKEN_KEY) || '' : '');
+export const setAuthToken = (t: string | null) => {
+  if (typeof localStorage === 'undefined') return;
+  if (t) localStorage.setItem(TOKEN_KEY, t);
+  else localStorage.removeItem(TOKEN_KEY);
+};
+
 async function httpJson<T>(path: string, init?: RequestInit): Promise<T> {
+  const token = getAuthToken();
   const res = await fetch(`${API_BASE}${path}`, {
     ...init,
     headers: {
       'Content-Type': 'application/json',
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
       ...(init?.headers || {}),
     },
   });
@@ -52,6 +65,42 @@ const CLOUD_TUNNEL_STATUS: TunnelStatus = {
 };
 
 export const api = {
+  getAuthStatus: () =>
+    httpJson<{ needs_setup: boolean; user: AuthUser | null }>('/api/auth/status'),
+  login: (username: string, password: string) =>
+    httpJson<{ token: string; user: AuthUser }>('/api/auth/login', {
+      method: 'POST',
+      body: JSON.stringify({ username, password }),
+    }),
+  register: (payload: {
+    username: string;
+    display_name: string;
+    password: string;
+    invite_code?: string;
+  }) =>
+    httpJson<{ token: string; user: AuthUser }>('/api/auth/register', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  logout: () =>
+    httpJson<{ ok: boolean }>('/api/auth/logout', { method: 'POST' }).finally(() =>
+      setAuthToken(null)
+    ),
+  getInvites: () =>
+    httpJson<{ invites: InviteCode[]; users: AuthUser[] }>('/api/auth/invites'),
+  createInvite: (payload: {
+    code?: string;
+    role: 'user' | 'partner';
+    max_uses: number;
+    note?: string;
+  }) =>
+    httpJson<{ code: string }>('/api/auth/invites', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  deleteInvite: (code: string) =>
+    httpJson<void>(`/api/auth/invites/${encodeURIComponent(code)}`, { method: 'DELETE' }),
+
   getMarketRates: () => httpJson<MarketRates>('/api/rates'),
   getHealthStatus: () => httpJson<HealthStatus>('/api/health-status'),
 
