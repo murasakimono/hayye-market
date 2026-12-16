@@ -384,10 +384,21 @@ export const api = {
       ? invoke<string>('open_site_session', { siteId })
       : Promise.reject(new Error('Dahili tarayıcı oturumu sadece PC uygulamasında açılır.')),
 
-  scanEventsViaWebview: () =>
-    isTauri()
-      ? invoke<string>('scan_events_via_webview')
-      : Promise.reject(new Error('WebView etkinlik taraması sadece PC uygulamasında çalışır.')),
+  scanEventsViaWebview: (city?: string) =>
+    httpJson<{ ok: boolean; added: number; message: string }>('/api/events/refresh', {
+      method: 'POST',
+      body: JSON.stringify({ city: city || 'İstanbul' }),
+    }).then((r) => r.message || `${r.added} etkinlik güncellendi`),
+
+  addManualEvent: (payload: {
+    title?: string;
+    url?: string;
+    venue?: string;
+    date_label?: string;
+    price_label?: string;
+    city?: string;
+    category?: 'konser' | 'tiyatro' | 'standup';
+  }) => httpJson<{ ok: boolean; id: string; title: string }>('/api/events', { method: 'POST', body: JSON.stringify(payload) }),
 
   deepSearchViaWebview: (query: string) =>
     isTauri()

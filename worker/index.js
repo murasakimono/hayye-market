@@ -9,9 +9,9 @@ import {
   refreshTelegramChannels,
   sendMonthlyWinnerReport,
 } from "./extras.js";
-import { handleV6Routes } from "./v6.js";
+import { handleV6Routes, scrapeCloudEvents } from "./v6.js";
 
-const VERSION = "6.2.0";
+const VERSION = "6.3.0";
 const PUBLIC_ORIGIN = "https://hayyemarket.com";
 
 const DEFAULT_SETTINGS = {
@@ -1358,10 +1358,12 @@ export default {
         }
         if (method === "GET" && path === "/api/events") {
           const voteWs = activeUser.role === "partner" && activeUser.partner_workspace_id ? Number(activeUser.partner_workspace_id) : activeUser.id;
-          const [evRes, vRes] = await Promise.all([
-            env.DB.prepare("SELECT * FROM webview_events ORDER BY updated_at DESC LIMIT 150").all(),
-            env.DB.prepare("SELECT * FROM user_event_votes WHERE workspace_id = ?1").bind(voteWs).all(),
-          ]);
+          let evRes = await env.DB.prepare("SELECT * FROM webview_events ORDER BY updated_at DESC LIMIT 150").all();
+          if ((evRes.results || []).length === 0) {
+            await scrapeCloudEvents(env.DB, "istanbul").catch(() => {});
+            evRes = await env.DB.prepare("SELECT * FROM webview_events ORDER BY updated_at DESC LIMIT 150").all();
+          }
+          const vRes = await env.DB.prepare("SELECT * FROM user_event_votes WHERE workspace_id = ?1").bind(voteWs).all();
           const vMap = new Map((vRes.results || []).map((v) => [v.event_id, v]));
           return json((evRes.results || []).map((e) => {
             const v = vMap.get(e.id);

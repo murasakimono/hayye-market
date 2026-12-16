@@ -217,6 +217,13 @@ export default function App() {
   const [urlPreviewOpen, setUrlPreviewOpen] = useState(false);
   const [urlPreviewLoading, setUrlPreviewLoading] = useState(false);
   const [urlPreviewData, setUrlPreviewData] = useState<UrlPreviewData | null>(null);
+  const [showAddEvent, setShowAddEvent] = useState(false);
+  const [evUrl, setEvUrl] = useState('');
+  const [evTitle, setEvTitle] = useState('');
+  const [evVenue, setEvVenue] = useState('');
+  const [evDate, setEvDate] = useState('');
+  const [evCat, setEvCat] = useState<'konser' | 'tiyatro' | 'standup'>('konser');
+  const [evBusy, setEvBusy] = useState(false);
   const [showGuide, setShowGuide] = useState<boolean>(() => {
     try {
       return !localStorage.getItem('hayye_guide_seen');
@@ -1695,11 +1702,39 @@ export default function App() {
                 />
               </div>
               <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                <button
+                  type="button"
+                  onClick={() => setShowAddEvent((v) => !v)}
+                  className="px-3.5 py-1.5 rounded-full font-bold cursor-pointer transition"
+                  style={{ background: 'var(--accent)', color: 'var(--accent-ink)' }}
+                >
+                  + Etkinlik Ekle
+                </button>
+                <button
+                  type="button"
+                  disabled={eventsLoading}
+                  onClick={async () => {
+                    setEventsLoading(true);
+                    try {
+                      const msg = await api.scanEventsViaWebview(userCity);
+                      const evs = await api.fetchLiveEvents();
+                      setEvents(evs);
+                      notify(msg);
+                    } catch (e) {
+                      notify(String(e));
+                    } finally {
+                      setEventsLoading(false);
+                    }
+                  }}
+                  className="px-3 py-1.5 rounded-full font-semibold cursor-pointer transition disabled:opacity-50"
+                  style={{ background: 'var(--surface-2)', border: '1px solid var(--border)', color: 'var(--ink)' }}
+                >
+                  {eventsLoading ? 'Taranıyor...' : `🔄 ${userCity} Güncelle`}
+                </button>
                 {[
                   { label: 'Bubilet ↗', url: 'https://www.bubilet.com.tr/istanbul' },
                   { label: 'Biletix ↗', url: 'https://www.biletix.com/anasayfa/TURKIYE/tr' },
                   { label: 'Passo ↗', url: 'https://www.passo.com.tr/tr/kategori/muzik-konser-festival-biletleri/8615' },
-                  { label: 'Paribu Pass ↗', url: 'https://www.paribucineverse.com' },
                 ].map((site) => (
                   <button
                     key={site.label}
@@ -1712,6 +1747,83 @@ export default function App() {
                 ))}
               </div>
             </div>
+
+            {showAddEvent && (
+              <form
+                onSubmit={async (e) => {
+                  e.preventDefault();
+                  if (!evTitle.trim() && !evUrl.trim()) return notify('Etkinlik adı veya bilet linki gir.');
+                  setEvBusy(true);
+                  try {
+                    await api.addManualEvent({
+                      title: evTitle.trim(),
+                      url: evUrl.trim(),
+                      venue: evVenue.trim(),
+                      date_label: evDate.trim(),
+                      city: userCity,
+                      category: evCat,
+                    });
+                    setEvTitle(''); setEvUrl(''); setEvVenue(''); setEvDate('');
+                    setShowAddEvent(false);
+                    const evs = await api.fetchLiveEvents();
+                    setEvents(evs);
+                    notify('Etkinlik Sahne & Ortak Panoya eklendi!');
+                  } catch (err) {
+                    notify(String(err));
+                  } finally {
+                    setEvBusy(false);
+                  }
+                }}
+                className="p-4 rounded-3xl glass-card grid grid-cols-1 sm:grid-cols-6 gap-2"
+              >
+                <input
+                  value={evUrl}
+                  onChange={(e) => setEvUrl(e.target.value)}
+                  placeholder="Bilet linki (Bubilet/Biletix/Passo — otomatik okur)"
+                  className="sm:col-span-3 rounded-xl px-3 py-2 text-xs"
+                  style={{ background: 'var(--bg)', border: '1px solid var(--border)', color: 'var(--ink)' }}
+                />
+                <input
+                  value={evTitle}
+                  onChange={(e) => setEvTitle(e.target.value)}
+                  placeholder="Etkinlik adı (opsiyonel)"
+                  className="sm:col-span-3 rounded-xl px-3 py-2 text-xs"
+                  style={{ background: 'var(--bg)', border: '1px solid var(--border)', color: 'var(--ink)' }}
+                />
+                <input
+                  value={evVenue}
+                  onChange={(e) => setEvVenue(e.target.value)}
+                  placeholder="Mekan (örn. Zorlu PSM)"
+                  className="sm:col-span-2 rounded-xl px-3 py-2 text-xs"
+                  style={{ background: 'var(--bg)', border: '1px solid var(--border)', color: 'var(--ink)' }}
+                />
+                <input
+                  value={evDate}
+                  onChange={(e) => setEvDate(e.target.value)}
+                  placeholder="Tarih (örn. 24 Ocak 21:00)"
+                  className="sm:col-span-2 rounded-xl px-3 py-2 text-xs"
+                  style={{ background: 'var(--bg)', border: '1px solid var(--border)', color: 'var(--ink)' }}
+                />
+                <select
+                  value={evCat}
+                  onChange={(e) => setEvCat(e.target.value as any)}
+                  className="rounded-xl px-3 py-2 text-xs"
+                  style={{ background: 'var(--bg)', border: '1px solid var(--border)', color: 'var(--ink)' }}
+                >
+                  <option value="konser">🎤 Konser</option>
+                  <option value="tiyatro">🎭 Tiyatro</option>
+                  <option value="standup">🎙️ Stand-up</option>
+                </select>
+                <button
+                  type="submit"
+                  disabled={evBusy}
+                  className="px-4 py-2 rounded-xl text-xs font-bold cursor-pointer disabled:opacity-50"
+                  style={{ background: 'var(--accent)', color: 'var(--accent-ink)' }}
+                >
+                  {evBusy ? 'Ekleniyor...' : 'Kaydet'}
+                </button>
+              </form>
+            )}
 
             {/* Stage Category Pills & Refresh */}
             <div className="flex flex-wrap items-center justify-between gap-3">

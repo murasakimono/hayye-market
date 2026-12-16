@@ -509,5 +509,185 @@ export async function handleV6Routes(request, env, path, method, user, json) {
     return json({ ok: true });
   }
 
+  // 10. Sahne — Bulut Etkinlik Tarama (Bubilet & Biletinial JSON-LD) + Mobilden Etkinlik Ekleme
+  if (path === "/api/events/refresh" && method === "POST") {
+    let city = "istanbul";
+    try {
+      const b = await request.json();
+      if (b?.city) city = normalizeCitySlug(b.city);
+    } catch {}
+    const added = await scrapeCloudEvents(env.DB, city);
+    return json({ ok: true, added, message: `${added} canlı etkinlik (${city}) güncellendi!` });
+  }
+
+  if (path === "/api/events" && method === "POST") {
+    const b = await request.json();
+    let title = String(b.title || "").trim().slice(0, 140);
+    const url = String(b.url || "").trim().slice(0, 400);
+    let imageUrl = String(b.image_url || "").trim();
+    let priceLabel = String(b.price_label || "").trim().slice(0, 40);
+    const venue = String(b.venue || "").trim().slice(0, 100) || "Belirtilmedi";
+    const dateLabel = String(b.date_label || "").trim().slice(0, 60) || "Yakında";
+    const city = String(b.city || "İstanbul").trim().slice(0, 40);
+    const category = ["konser", "tiyatro", "standup"].includes(b.category) ? b.category : "konser";
+
+    // If URL provided without title/image, try quick OG/JSON-LD fetch
+    if (url.startsWith("http") && (!title || !imageUrl)) {
+      try {
+        const r = await fetch(url, { headers: { "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36" } });
+        if (r.ok) {
+          const html = await r.text();
+          if (!title) {
+            const tm = html.match(/<meta[^>]+property=["']og:title["'][^>]+content=["']([^"']+)["']/i) || html.match(/<title[^>]*>([^<]+)<\/title>/i);
+            if (tm) title = tm[1].replace(/\s+/g, " ").trim().slice(0, 140);
+          }
+          if (!imageUrl) {
+            const im = html.match(/<meta[^>]+property=["']og:image["'][^>]+content=["']([^"']+)["']/i);
+            if (im) imageUrl = im[1];
+          }
+        }
+      } catch {}
+    }
+
+    if (!title) return json({ error: "Etkinlik adı veya geçerli link gerekli." }, 400);
+    const evId = `usr-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+    await env.DB.prepare(
+      `INSERT OR REPLACE INTO webview_events (id, title, category, city, venue, date_label, price_label, image_url, url, source, updated_at)
+       VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11)`
+    )
+      .bind(evId, title, category, city, venue, dateLabel, priceLabel || "Bilet", imageUrl, url, `${user.display_name} Ekledi`, now)
+      .run();
+
+    // Auto-vote "go" for the creator (shared with partner if admin/partner)
+    const voteWs = user.role === "partner" && user.partner_workspace_id ? Number(user.partner_workspace_id) : user.id;
+    const col = user.role === "partner" ? "vote_ilayda" : "vote_metehan";
+    await env.DB.prepare(
+      `INSERT OR IGNORE INTO user_event_votes (workspace_id, event_id, vote_metehan, vote_ilayda, vote_self, ticket_bought) VALUES (?1,?2,'','','',0)`
+    ).bind(voteWs, evId).run();
+    await env.DB.prepare(`UPDATE user_event_votes SET ${col} = 'go' WHERE workspace_id = ?1 AND event_id = ?2`).bind(voteWs, evId).run();
+
+    return json({ ok: true, id: evId, title });
+  }
+
   return null;
+}
+
+export function normalizeCitySlug(city) {
+  return String(city || "istanbul")
+    .toLowerCase()
+    .replace(/İ/g, "i")
+    .replace(/ı/g, "i")
+    .replace(/ş/g, "s")
+    .replace(/ğ/g, "g")
+    .replace(/ü/g, "u")
+    .replace(/ö/g, "o")
+    .replace(/ç/g, "c")
+    .replace(/[^a-z]/g, "") || "istanbul";
+}
+
+function detectEventCategory(text, fallback = "konser") {
+  const s = String(text || "").toLowerCase();
+  if (/stand[\s-]?up|komedi|talk show|güldür|doğu demirkol|cem yılmaz|tolga çevik|mesut süre/.test(s)) return "standup";
+  if (/tiyatro|oyun|sahne|müzikal|bale|opera|devlet tiyatro/.test(s)) return "tiyatro";
+  return fallback;
+}
+
+export async function scrapeCloudEvents(db, citySlug = "istanbul") {
+  const slug = normalizeCitySlug(citySlug);
+  const cityLabel = slug.charAt(0).toUpperCase() + slug.slice(1);
+  const targets = [
+    { url: `https://www.bubilet.com.tr/${slug}`, source: "Bubilet", fallbackCat: "konser" },
+    { url: `https://biletinial.com/tr-tr/muzik/${slug}`, source: "Biletinial", fallbackCat: "konser" },
+    { url: `https://biletinial.com/tr-tr/tiyatro/${slug}`, source: "Biletinial", fallbackCat: "tiyatro" },
+  ];
+  const now = new Date().toISOString();
+  let count = 0;
+
+  for (const t of targets) {
+    try {
+      const r = await fetch(t.url, {
+        headers: { "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36" },
+      });
+      if (!r.ok) continue;
+      const html = await r.text();
+      const blocks = html.match(/<script[^>]+type=["']application\/ld\+json["'][^>]*>([\s\S]*?)<\/script>/gi) || [];
+      for (const blk of blocks) {
+        const inner = blk.replace(/<script[^>]*>/i, "").replace(/<\/script>/i, "").trim();
+        try {
+          const parsed = JSON.parse(inner);
+          const list = [];
+          const walk = (node) => {
+            if (!node) return;
+            if (Array.isArray(node)) { node.forEach(walk); return; }
+            if (typeof node === "object") {
+              const tp = String(node["@type"] || "");
+              if (/Event/i.test(tp) && node.name) list.push(node);
+              if (Array.isArray(node.itemListElement)) node.itemListElement.forEach((el) => walk(el.item || el));
+              if (Array.isArray(node["@graph"])) node["@graph"].forEach(walk);
+            }
+          };
+          walk(parsed);
+
+          for (const ev of list.slice(0, 35)) {
+            const name = String(ev.name || "").replace(/\s+/g, " ").trim();
+            if (name.length < 3) continue;
+            const evUrl = String(ev.url || t.url);
+            const img = Array.isArray(ev.image) ? String(ev.image[0] || "") : String(ev.image?.url || ev.image || "");
+            const venue = String(ev.location?.name || ev.location?.address?.addressLocality || cityLabel).slice(0, 90);
+            const startRaw = String(ev.startDate || "").slice(0, 16).replace("T", " ");
+            const offers = Array.isArray(ev.offers) ? ev.offers[0] : ev.offers;
+            const pNum = Number(offers?.price || offers?.lowPrice || 0);
+            const priceLabel = pNum > 0 ? `${Math.round(pNum)} ₺` : "Bilet Al";
+            const cat = detectEventCategory(`${name} ${ev.description || ""}`, t.fallbackCat);
+            const id = `cld-${t.source.toLowerCase()}-${slug}-${name.toLowerCase().replace(/[^a-z0-9]/g, "").slice(0, 28)}`;
+
+            await db.prepare(
+              `INSERT OR REPLACE INTO webview_events (id, title, category, city, venue, date_label, price_label, image_url, url, source, updated_at)
+               VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11)`
+            )
+              .bind(id, name.slice(0, 140), cat, cityLabel, venue, startRaw || "Yakında", priceLabel, img, evUrl, t.source, now)
+              .run();
+            count++;
+          }
+        } catch {}
+      }
+
+      // Bubilet HTML card fallback parser (<a title="..." href="/<city>/etkinlik/...">)
+      if (t.source === "Bubilet") {
+        const seenUrls = new Set();
+        const cardRe = new RegExp(`<a[^>]+href=["'](/${slug}/etkinlik/[^"']+)["'][^>]*>([\\s\\S]{0,1800}?)</a>`, "gi");
+        let cm;
+        while ((cm = cardRe.exec(html)) !== null && count < 60) {
+          const relUrl = cm[1];
+          if (seenUrls.has(relUrl)) continue;
+          seenUrls.add(relUrl);
+          const tagOpen = cm[0].slice(0, cm[0].indexOf(">") + 1);
+          const body = cm[2] || "";
+          const titleM =
+            tagOpen.match(/(?:title|aria-label)=["']([^"']{3,140})["']/i) ||
+            body.match(/alt=["']([^"']{3,140})["']/i);
+          if (!titleM) continue;
+          const name = titleM[1].replace(/\s+/g, " ").trim();
+          const imgM =
+            body.match(/src=["'](https:\/\/cdn\.bubilet\.com\.tr[^"']+)["']/i) ||
+            body.match(/srcSet=["'](https:\/\/cdn\.bubilet\.com\.tr[^\s"']+)/i);
+          const img = imgM ? imgM[1].replace(/&amp;/g, "&") : "";
+          const priceM = body.match(/(\d{2,5}(?:\.\d{3})?)\s*(?:₺|TL)/i);
+          const priceLabel = priceM ? `${priceM[1]} ₺` : "Bubilet'te Gör";
+          const cat = detectEventCategory(name, "konser");
+          const evUrl = `https://www.bubilet.com.tr${relUrl}`;
+          const id = `cld-bubilet-${slug}-${relUrl.replace(/[^a-z0-9]/gi, "").slice(-32)}`;
+
+          await db.prepare(
+            `INSERT OR REPLACE INTO webview_events (id, title, category, city, venue, date_label, price_label, image_url, url, source, updated_at)
+             VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11)`
+          )
+            .bind(id, name.slice(0, 140), cat, cityLabel, cityLabel, "Yakında", priceLabel, img, evUrl, "Bubilet", now)
+            .run();
+          count++;
+        }
+      }
+    } catch {}
+  }
+  return count;
 }
