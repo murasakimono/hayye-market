@@ -192,6 +192,7 @@ export default function App() {
   const [invites, setInvites] = useState<InviteCode[]>([]);
   const [registeredUsers, setRegisteredUsers] = useState<AuthUser[]>([]);
   const [ownerFilter, setOwnerFilter] = useState<'all' | 'mine' | 'partner'>('all');
+  const [userCity, setUserCity] = useState<string>('İstanbul');
   const [showGuide, setShowGuide] = useState<boolean>(() => {
     try {
       return !localStorage.getItem('hayye_guide_seen');
@@ -248,6 +249,7 @@ export default function App() {
       }
       if (st?.monthly_budget_try) setMonthlyBudget(st.monthly_budget_try);
       if (st?.user_cards) setUserCards(st.user_cards);
+      if (st?.event_city) setUserCity(st.event_city);
       if (typeof st?.sound_enabled === 'boolean') {
         setSoundOn(st.sound_enabled);
         sound.enabled = st.sound_enabled;
@@ -784,7 +786,7 @@ export default function App() {
         await api.recordSavings(p.discount_verdict.avg_30d_try - p.best_new_try);
       }
       await loadAll();
-      notify('14 günlük iade & fiyat düşüşü koruması başlatıldı.');
+      notify('Alındı olarak işaretlendi.');
     }
   };
 
@@ -856,15 +858,20 @@ export default function App() {
     return (
       <AuthGate
         needsSetup={needsSetup}
-        onAuthenticated={(u) => {
+        onAuthenticated={(u, isNewSignup) => {
           setCurrentUser(u);
           setNeedsSetup(false);
           setAuthChecked(true);
+          if (isNewSignup) {
+            setShowGuide(true);
+          }
           setTimeout(() => loadAll(), 50);
         }}
       />
     );
   }
+
+  const hasPartner = currentUser.role === 'admin' || currentUser.role === 'partner';
 
   return (
     <div className="min-h-screen flex flex-col pb-28 relative">
@@ -1292,18 +1299,18 @@ export default function App() {
               className="font-editorial text-4xl sm:text-5xl leading-none"
             >
               {activeTab === 'discover' && 'Keşfet — Gerçek İndirim Akışı'}
-              {activeTab === 'stage' && 'Sahne — İstanbul Etkinlik & Konser Radarı'}
+              {activeTab === 'stage' && `Sahne — ${userCity} Etkinlik & Konser Radarı`}
               {activeTab === 'gallery' && 'Koleksiyon & Lookbook'}
               {activeTab === 'radar' && 'Canlı Fırsat Radarı'}
               {activeTab === 'shared' && 'Metehan × İlayda Ortak Pano'}
               {activeTab === 'moodboard' && 'Kombin & Ev Moodboard'}
-              {activeTab === 'orders' && 'Siparişler & 14 Gün Koruması'}
+              {activeTab === 'orders' && 'Aldıklarım & Garanti/Kargo'}
             </motion.h1>
             <p className="text-xs mt-2" style={{ color: 'var(--muted)' }}>
               {activeTab === 'discover' &&
                 `${discoverItems.length} doğrulanmış canlı düşüş • Anti-çöp filtreli, sahte bindirimden arındırılmış fırsatlar.`}
               {activeTab === 'stage' &&
-                `${events.length} canlı İstanbul etkinliği • Kişisel sanatçı radarı aktif, kara liste filtrelendi • Metehan × İlayda ortak oylama.`}
+                `${events.length} canlı etkinlik (${userCity}) • Şehrini Ayarlar’dan değiştirebilirsin.`}
               {activeTab === 'gallery' &&
                 `${folderProducts.length} takip edilen parça • Sepet Sıfır ${fmtPrice(basketTotals.newSum)}${
                   basketTotals.diff > 0 ? ` • 2. El Karma ile ${fmtPrice(basketTotals.diff)} tasarruf` : ''
@@ -1317,7 +1324,7 @@ export default function App() {
                   moodProducts.reduce((a, b) => a + (b.best_new_try || 0), 0)
                 )}`}
               {activeTab === 'orders' &&
-                'Aldığın ürün 14 gün içinde ucuzlarsa anında iade + yeniden alım kârını hesaplar.'}
+                'Aldığın ürünleri, garanti sürelerini ve kargo takip bilgilerini burada saklayabilirsin.'}
             </p>
           </div>
 
@@ -1752,17 +1759,18 @@ export default function App() {
                           </div>
                         </div>
 
-                        {/* Shared Metehan x Ilayda Event Voting */}
+                        {/* Event Voting (Partner vs Solo User) */}
                         <div className="space-y-1.5 pt-2 text-[11px]" style={{ borderTop: '1px solid var(--border)' }}>
-                          {(['metehan', 'ilayda'] as const).map((who) => {
+                          {(hasPartner ? (['metehan', 'ilayda'] as const) : (['metehan'] as const)).map((who) => {
                             const cur = who === 'metehan' ? ev.vote_metehan : ev.vote_ilayda;
+                            const label = hasPartner ? (who === 'ilayda' ? 'İlayda' : 'Metehan') : currentUser.display_name;
                             return (
                               <div key={who} className="flex items-center justify-between gap-2">
-                                <span style={{ color: 'var(--muted)' }}>{who === 'ilayda' ? 'İlayda' : 'Metehan'}</span>
+                                <span style={{ color: 'var(--muted)' }}>{label}</span>
                                 <div className="flex gap-1">
                                   {(
                                     [
-                                      { id: 'go', label: 'Gidelim', c: '#10B981', bg: 'rgba(16,185,129,0.18)' },
+                                      { id: 'go', label: hasPartner ? 'Gidelim' : 'Gideceğim', c: '#10B981', bg: 'rgba(16,185,129,0.18)' },
                                       { id: 'maybe', label: 'Belki', c: '#F59E0B', bg: 'rgba(245,158,11,0.16)' },
                                       { id: 'pass', label: 'Pas', c: '#F43F5E', bg: 'rgba(244,63,94,0.16)' },
                                     ] as const
@@ -2116,10 +2124,10 @@ export default function App() {
             </div>
             <p className="text-xs mt-2 leading-relaxed max-w-sm mx-auto" style={{ color: 'var(--muted)' }}>
               {activeTab === 'radar'
-                ? 'Gerçek fiyat düşüşü, stoğa dönen beden veya 14 gün iade fırsatı yakalandığında otomatik buraya düşer.'
+                ? 'Gerçek fiyat düşüşü, stoğa dönen beden veya 2. el kelepir ilan yakalandığında otomatik buraya düşer.'
                 : activeTab === 'orders'
-                ? 'Bir ürüne tıklayıp “Aldım (14 Gün Koru)” dediğinde burada geri sayımla takip edilir.'
-                : 'Yukarıdaki arama çubuğuna bir ürün adı yaz (örn. MacBook Air M4, Ninja Blender) ya da Zara / Flaw / Amazon / Sahibinden linki yapıştır.'}
+                ? 'Bir ürüne tıklayıp “Aldım İşaretle” dediğinde garanti ve kargo takibi için burada saklanır.'
+                : 'Yukarıdaki arama çubuğuna bir ürün adı yaz ya da Trendyol / Zara / Sephora / Sahibinden / butik linki yapıştır.'}
             </p>
           </motion.div>
         ) : (
@@ -2376,12 +2384,12 @@ export default function App() {
                               🎁 Metehan’a Yolla
                             </button>
                           )}
-                          {p.vote_metehan && (
+                          {hasPartner && p.vote_metehan && (
                             <span className="px-2 py-0.5 rounded-full text-[9px] font-semibold" style={{ background: mv.bg, color: mv.color }}>
                               M: {mv.text}
                             </span>
                           )}
-                          {p.vote_ilayda && (
+                          {hasPartner && p.vote_ilayda && (
                             <span className="px-2 py-0.5 rounded-full text-[9px] font-semibold" style={{ background: iv.bg, color: iv.color }}>
                               İ: {iv.text}
                             </span>
@@ -2406,7 +2414,7 @@ export default function App() {
               { id: 'stage', label: 'Sahne', icon: Ticket, badge: radarEventCount },
               { id: 'gallery', label: 'Galeri', icon: LayoutGrid, badge: 0 },
               { id: 'radar', label: 'Radar', icon: Flame, badge: radarProducts.length },
-              { id: 'shared', label: 'Ortak', icon: Users, badge: 0 },
+              ...(hasPartner ? [{ id: 'shared' as DockTab, label: 'Ortak', icon: Users, badge: 0 }] : []),
               { id: 'moodboard', label: 'Moodboard', icon: Layers, badge: 0 },
               { id: 'orders', label: 'Sipariş', icon: Package, badge: purchasedProducts.length },
             ] as const
@@ -2583,17 +2591,18 @@ export default function App() {
                     </div>
                   )}
 
-                  {/* Collaborative Voting */}
+                  {/* Voting (Partner Shared vs Solo Personal) */}
                   <div className="p-4 rounded-2xl space-y-3" style={{ background: 'var(--surface-2)', border: '1px solid var(--border)' }}>
                     <div className="text-xs font-semibold flex items-center gap-1.5">
                       <Heart className="w-3.5 h-3.5" style={{ color: 'var(--danger)' }} />
-                      Metehan × İlayda Ortak Karar
+                      {hasPartner ? 'Metehan × İlayda Ortak Karar' : 'Kişisel Karar & Not'}
                     </div>
-                    {(['metehan', 'ilayda'] as const).map((who) => {
+                    {(hasPartner ? (['metehan', 'ilayda'] as const) : (['metehan'] as const)).map((who) => {
                       const cur = who === 'metehan' ? selected.vote_metehan : selected.vote_ilayda;
+                      const label = hasPartner ? (who === 'ilayda' ? 'İlayda' : 'Metehan') : currentUser.display_name;
                       return (
                         <div key={who} className="flex items-center justify-between text-xs">
-                          <span style={{ color: 'var(--muted)' }}>{who === 'ilayda' ? 'İlayda' : 'Metehan'}</span>
+                          <span style={{ color: 'var(--muted)' }}>{label}</span>
                           <div className="flex gap-1.5">
                             {(['buy', 'wait', 'pass'] as const).map((v) => {
                               const vl = voteLabel(v);
@@ -3283,11 +3292,27 @@ export default function App() {
 
       {showSettings && (
         <SettingsModal
-          onClose={() => setShowSettings(false)}
+          onClose={() => {
+            setShowSettings(false);
+            loadAll();
+          }}
           onToast={notify}
           onThemeChange={(t) => setActiveTheme(t)}
+          isAdmin={currentUser.role === 'admin'}
+          hasPartner={hasPartner}
         />
       )}
+
+      <GuideModal
+        open={showGuide}
+        role={currentUser.role}
+        onClose={() => {
+          setShowGuide(false);
+          try {
+            localStorage.setItem('hayye_guide_seen', '1');
+          } catch {}
+        }}
+      />
 
       <AnimatePresence>
         {showPalette && (
@@ -3309,17 +3334,6 @@ export default function App() {
           />
         )}
       </AnimatePresence>
-
-      <GuideModal
-        open={showGuide}
-        isPartner={currentUser.role === 'partner'}
-        onClose={() => {
-          setShowGuide(false);
-          try {
-            localStorage.setItem('hayye_guide_seen', '1');
-          } catch {}
-        }}
-      />
 
       <AnimatePresence>
         {toast && (

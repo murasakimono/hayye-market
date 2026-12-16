@@ -4,14 +4,16 @@ import { Gift, Share2, Smartphone, Sparkles, X, Check, Copy } from 'lucide-react
 interface Props {
   open: boolean;
   onClose: () => void;
-  isPartner?: boolean;
+  role?: string;
 }
 
-export const GuideModal: React.FC<Props> = ({ open, onClose, isPartner }) => {
+export const GuideModal: React.FC<Props> = ({ open, onClose, role = 'user' }) => {
   const [copied, setCopied] = useState(false);
 
   if (!open) return null;
 
+  const isPartner = role === 'partner';
+  const isAdmin = role === 'admin';
   const shortcutUrlTemplate = 'https://hayyemarket.com/?share_url=';
 
   const copyTemplate = () => {
@@ -34,9 +36,9 @@ export const GuideModal: React.FC<Props> = ({ open, onClose, isPartner }) => {
           <div className="flex items-center gap-2.5">
             <img src="/hayye-icon.png" alt="" className="w-9 h-9 rounded-xl" />
             <div>
-              <h2 className="font-editorial text-2xl leading-none">Hayye Market Rehberi</h2>
+              <h2 className="font-editorial text-2xl leading-none">Hayye Market’e Hoş Geldin</h2>
               <p className="text-[11px] mt-0.5" style={{ color: 'var(--muted)' }}>
-                Yeni başlayanlar için 1 dakikalık hızlı kullanım
+                1 dakikalık hızlı başlangıç rehberi
               </p>
             </div>
           </div>
@@ -51,41 +53,43 @@ export const GuideModal: React.FC<Props> = ({ open, onClose, isPartner }) => {
         </div>
 
         <div className="space-y-3 text-xs leading-relaxed">
+          {/* Step 1: Add to Home Screen (iOS + Android) */}
+          <div className="p-3.5 rounded-2xl flex gap-3" style={{ background: 'color-mix(in srgb, var(--accent) 10%, var(--surface-2))', border: '1px solid color-mix(in srgb, var(--accent) 30%, transparent)' }}>
+            <Smartphone className="w-5 h-5 shrink-0 mt-0.5" style={{ color: 'var(--accent)' }} />
+            <div className="space-y-1.5">
+              <div className="font-semibold text-sm">1. Telefonun Ana Ekranına Uygulama Gibi Ekle</div>
+              <p style={{ color: 'var(--muted)' }}>
+                <strong style={{ color: 'var(--ink)' }}>iPhone / iPad (Safari):</strong> Alttaki <strong>Paylaş (↑)</strong> butonuna bas → aşağı kaydır → <strong>“Ana Ekrana Ekle”</strong> → <strong>Ekle</strong>.
+              </p>
+              <p style={{ color: 'var(--muted)' }}>
+                <strong style={{ color: 'var(--ink)' }}>Android (Chrome):</strong> Sağ üstteki <strong>⋮ (Üç Nokta)</strong> menüsüne bas → <strong>“Ana ekrana ekle / Uygulamayı yükle”</strong>.
+              </p>
+            </div>
+          </div>
+
+          {/* Step 2: Collect anything */}
           <div className="p-3.5 rounded-2xl flex gap-3" style={{ background: 'var(--surface-2)', border: '1px solid var(--border)' }}>
             <Sparkles className="w-5 h-5 shrink-0 mt-0.5" style={{ color: 'var(--accent)' }} />
             <div>
-              <div className="font-semibold text-sm">1. Beğendiğin Her Şeyi Tek Yerde Topla</div>
+              <div className="font-semibold text-sm">2. Beğendiğin Her Şeyi Tek Yerde Topla</div>
               <p className="mt-1" style={{ color: 'var(--muted)' }}>
-                Sadece indirim kovalamak için değil — Trendyol, Zara, Sephora, Sahibinden ya da herhangi bir butikte beğendiğin her şeyi kendi listende gözünün önünde tut. Kategorisi ne olursa olsun hepsi tek yerde, derli toplu durur.
+                Trendyol, Hepsiburada, Zara, Sephora, Sahibinden ya da herhangi bir butikte beğendiğin ürünün linkini yukarıdaki arama kutusuna yapıştırıp <strong>Ekle</strong>’ye bas. Listende sadece senin ürünlerin görünür.
               </p>
             </div>
           </div>
 
-          <div className="p-3.5 rounded-2xl flex gap-3" style={{ background: 'var(--surface-2)', border: '1px solid var(--border)' }}>
-            <Smartphone className="w-5 h-5 shrink-0 mt-0.5" style={{ color: 'var(--accent)' }} />
-            <div>
-              <div className="font-semibold text-sm">2. iPhone / iPad’e Uygulama Gibi Ekle</div>
-              <p className="mt-1" style={{ color: 'var(--muted)' }}>
-                Safari’de <strong>hayyemarket.com</strong> açıkken alttaki <strong>Paylaş (↑)</strong> butonuna bas → <strong>“Ana Ekrana Ekle”</strong> de. Artık normal uygulama gibi tam ekran açılır.
-              </p>
-            </div>
-          </div>
-
+          {/* Step 3: Share shortcut */}
           <div className="p-3.5 rounded-2xl flex gap-3" style={{ background: 'var(--surface-2)', border: '1px solid var(--border)' }}>
             <Share2 className="w-5 h-5 shrink-0 mt-0.5" style={{ color: 'var(--accent)' }} />
             <div className="min-w-0 flex-1">
-              <div className="font-semibold text-sm">3. Link Yapıştır veya Paylaş Menüsünden Direkt At</div>
+              <div className="font-semibold text-sm">3. Paylaş Menüsünden 1 Tıkla Ürün At</div>
               <p className="mt-1" style={{ color: 'var(--muted)' }}>
-                Herhangi bir uygulamadaki ürün linkini kopyalayıp yukarıdaki arama kutusuna yapıştırıp <strong>Ekle</strong>’ye basman yeterli.
+                Android’de uygulamayı yükledikten sonra Paylaş menüsünde <strong>Hayye Market</strong> direkt çıkar. iPhone/iPad için 30 saniyelik Kestirme kurabilirsin:
               </p>
-              <div className="mt-2 p-2.5 rounded-xl text-[11px] space-y-1.5" style={{ background: 'var(--bg)', border: '1px solid var(--border)' }}>
-                <div className="font-semibold" style={{ color: 'var(--ink)' }}>
-                  iPhone / iPad “Paylaş → Hayye’ye Ekle” Kestirmesi (30 sn):
-                </div>
+              <div className="mt-2 p-2.5 rounded-xl text-[11px] space-y-1" style={{ background: 'var(--bg)', border: '1px solid var(--border)' }}>
                 <ol className="list-decimal list-inside space-y-0.5" style={{ color: 'var(--muted)' }}>
-                  <li>iPhone’da <strong>Kestirmeler (Shortcuts)</strong> uygulamasını aç → <strong>+</strong> (Yeni Kestirme).</li>
-                  <li>Üstteki <strong>(i)</strong> butonundan <strong>“Paylaşma Sayfasında Göster”</strong>i aç (URL + Metin).</li>
-                  <li><strong>“URL’leri Aç”</strong> eylemini ekle ve adres kısmına şu ön eki + <em>Kestirme Girişi</em>ni koy:</li>
+                  <li><strong>Kestirmeler (Shortcuts)</strong> → <strong>+</strong> → üstteki <strong>(i)</strong>’den <strong>“Paylaşma Sayfasında Göster”</strong>i aç.</li>
+                  <li><strong>“URL’leri Aç”</strong> eylemini ekle ve şu ön ek + <em>Kestirme Girişi</em>ni birleştir:</li>
                 </ol>
                 <div className="flex items-center gap-2 pt-1">
                   <code className="flex-1 truncate px-2 py-1 rounded-lg text-[10px]" style={{ background: 'var(--surface-2)', color: 'var(--accent)' }}>
@@ -105,19 +109,22 @@ export const GuideModal: React.FC<Props> = ({ open, onClose, isPartner }) => {
             </div>
           </div>
 
-          <div className="p-3.5 rounded-2xl flex gap-3" style={{ background: 'rgba(244,63,94,0.08)', border: '1px solid rgba(244,63,94,0.25)' }}>
-            <Gift className="w-5 h-5 shrink-0 mt-0.5 text-rose-400" />
-            <div>
-              <div className="font-semibold text-sm text-rose-300">
-                4. {isPartner ? '🎁 Metehan’a Hediye İpucu Yolla' : '🎁 Hediye İpucu & Ortak Pano'}
+          {/* Step 4: Role-specific tip */}
+          {(isPartner || isAdmin) && (
+            <div className="p-3.5 rounded-2xl flex gap-3" style={{ background: 'rgba(244,63,94,0.08)', border: '1px solid rgba(244,63,94,0.25)' }}>
+              <Gift className="w-5 h-5 shrink-0 mt-0.5 text-rose-400" />
+              <div>
+                <div className="font-semibold text-sm text-rose-300">
+                  4. {isPartner ? '🎁 Metehan’a Hediye İpucu Yolla' : '🎁 Ortak Pano & Hediye İpuçları'}
+                </div>
+                <p className="mt-1" style={{ color: 'var(--muted)' }}>
+                  {isPartner
+                    ? 'Çok beğendiğin bir üründe “🎁 Metehan’a Yolla” butonuna bas — ürün Metehan’ın ekranında hemen özel Hediye İpucu rozetiyle görünür!'
+                    : 'Partner hesabından gelen 🎁 Hediye İpuçlarını ve ortak bilet/ürün oylamalarını tek bakışta takip edebilirsin.'}
+                </p>
               </div>
-              <p className="mt-1" style={{ color: 'var(--muted)' }}>
-                {isPartner
-                  ? 'Çok beğendiğin bir üründe “🎁 Metehan’a Yolla” butonuna bas — ürün Metehan’ın ekranında hemen özel Hediye İpucu rozetiyle görünür!'
-                  : 'Beğendiğin ürünlerde Al / Bekle / Pas oyu verebilir, Partner hesabından gelen 🎁 Hediye İpuçlarını tek bakışta görebilirsin.'}
-              </p>
             </div>
-          </div>
+          )}
         </div>
 
         <button

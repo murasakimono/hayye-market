@@ -4,7 +4,7 @@ import type { AuthUser } from '../types';
 
 interface Props {
   needsSetup: boolean;
-  onAuthenticated: (user: AuthUser) => void;
+  onAuthenticated: (user: AuthUser, isNewSignup?: boolean) => void;
 }
 
 export const AuthGate: React.FC<Props> = ({ needsSetup, onAuthenticated }) => {
@@ -31,7 +31,7 @@ export const AuthGate: React.FC<Props> = ({ needsSetup, onAuthenticated }) => {
             })
           : await api.login(username.trim(), password);
       setAuthToken(res.token);
-      onAuthenticated(res.user);
+      onAuthenticated(res.user, mode === 'register');
     } catch (err) {
       setError(String(err instanceof Error ? err.message : err));
     } finally {

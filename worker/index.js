@@ -3,7 +3,7 @@
 // + 3 Katmanlı Kazıyıcı İş Kuyruğu (Worker -> PC Ev-IP -> Brave Aktif Eklenti)
 // + Model Kodu Çapraz Mağaza + 2. El Sniper Radarı + Gerçek Bildirim Hattı.
 
-const VERSION = "5.2.0";
+const VERSION = "5.3.0";
 const PUBLIC_ORIGIN = "https://hayyemarket.com";
 
 const DEFAULT_SETTINGS = {
@@ -280,6 +280,7 @@ async function loadSettings(db, workspaceId = 1) {
     if (map.has(sk)) return map.get(sk);
     return def;
   };
+  const isDefaultAdmin = !workspaceId || workspaceId === 1;
   return {
     ...DEFAULT_SETTINGS,
     discord_webhook: get("discord_webhook", ""),
@@ -293,14 +294,14 @@ async function loadSettings(db, workspaceId = 1) {
     active_theme: get("active_theme", "obsidian-aurora"),
     monthly_budget_try: Number(get("monthly_budget_try", "15000")) || 15000,
     user_cards: get("user_cards", DEFAULT_SETTINGS.user_cards),
-    discover_keywords: get("discover_keywords", DEFAULT_SETTINGS.discover_keywords),
-    discover_muted: get("discover_muted", DEFAULT_SETTINGS.discover_muted),
+    discover_keywords: get("discover_keywords", isDefaultAdmin ? DEFAULT_SETTINGS.discover_keywords : ""),
+    discover_muted: get("discover_muted", isDefaultAdmin ? DEFAULT_SETTINGS.discover_muted : ""),
     discover_alerts_enabled: get("discover_alerts_enabled", "1") !== "0",
     sound_enabled: get("sound_enabled", "1") !== "0",
     auto_scan_enabled: get("auto_scan_enabled", "1") !== "0",
     event_city: get("event_city", "İstanbul"),
-    event_radar_artists: get("event_radar_artists", DEFAULT_SETTINGS.event_radar_artists),
-    event_blacklist: get("event_blacklist", DEFAULT_SETTINGS.event_blacklist),
+    event_radar_artists: get("event_radar_artists", isDefaultAdmin ? DEFAULT_SETTINGS.event_radar_artists : ""),
+    event_blacklist: get("event_blacklist", isDefaultAdmin ? DEFAULT_SETTINGS.event_blacklist : ""),
   };
 }
 
@@ -1264,9 +1265,10 @@ export default {
           })));
         }
         if (method === "GET" && path === "/api/events") {
+          const voteWs = activeUser.role === "partner" && activeUser.partner_workspace_id ? Number(activeUser.partner_workspace_id) : activeUser.id;
           const [evRes, vRes] = await Promise.all([
-            env.DB.prepare("SELECT * FROM webview_events ORDER BY updated_at DESC LIMIT 120").all(),
-            env.DB.prepare("SELECT * FROM event_votes").all(),
+            env.DB.prepare("SELECT * FROM webview_events ORDER BY updated_at DESC LIMIT 150").all(),
+            env.DB.prepare("SELECT * FROM user_event_votes WHERE workspace_id = ?1").bind(voteWs).all(),
           ]);
           const vMap = new Map((vRes.results || []).map((v) => [v.event_id, v]));
           return json((evRes.results || []).map((e) => {
@@ -1275,14 +1277,18 @@ export default {
           }));
         }
         if (method === "POST" && path === "/api/events/vote") {
+          const voteWs = activeUser.role === "partner" && activeUser.partner_workspace_id ? Number(activeUser.partner_workspace_id) : activeUser.id;
           const b = await request.json();
-          await env.DB.prepare("INSERT OR IGNORE INTO event_votes (event_id, vote_metehan, vote_ilayda, ticket_bought) VALUES (?1, '', '', 0)").bind(b.eventId).run();
+          await env.DB
+            .prepare("INSERT OR IGNORE INTO user_event_votes (workspace_id, event_id, vote_metehan, vote_ilayda, vote_self, ticket_bought) VALUES (?1, ?2, '', '', '', 0)")
+            .bind(voteWs, b.eventId)
+            .run();
           if (b.who) {
             const col = String(b.who).toLowerCase() === "ilayda" ? "vote_ilayda" : "vote_metehan";
-            await env.DB.prepare(`UPDATE event_votes SET ${col} = ?1 WHERE event_id = ?2`).bind(b.vote || "", b.eventId).run();
+            await env.DB.prepare(`UPDATE user_event_votes SET ${col} = ?1 WHERE workspace_id = ?2 AND event_id = ?3`).bind(b.vote || "", voteWs, b.eventId).run();
           }
           if (b.ticketBought !== undefined && b.ticketBought !== null) {
-            await env.DB.prepare("UPDATE event_votes SET ticket_bought = ?1 WHERE event_id = ?2").bind(b.ticketBought ? 1 : 0, b.eventId).run();
+            await env.DB.prepare("UPDATE user_event_votes SET ticket_bought = ?1 WHERE workspace_id = ?2 AND event_id = ?3").bind(b.ticketBought ? 1 : 0, voteWs, b.eventId).run();
           }
           return json({ ok: true });
         }
