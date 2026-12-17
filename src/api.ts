@@ -449,7 +449,7 @@ export const api = {
     name: string;
     category: string;
     amount_try: number;
-    billing_cycle: 'monthly' | 'yearly';
+    billing_cycle: 'monthly' | 'quarterly' | 'yearly';
     billing_day: number;
     card_name?: string;
     note?: string;

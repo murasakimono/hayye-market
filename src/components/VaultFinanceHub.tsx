@@ -61,7 +61,7 @@ export const VaultFinanceHub: React.FC<Props> = ({ onToast }) => {
   const [subName, setSubName] = useState('');
   const [subCat, setSubCat] = useState('Dijital');
   const [subAmt, setSubAmt] = useState('');
-  const [subCycle, setSubCycle] = useState<'monthly' | 'yearly'>('monthly');
+  const [subCycle, setSubCycle] = useState<'monthly' | 'quarterly' | 'yearly'>('monthly');
   const [subDay, setSubDay] = useState('1');
   const [subCard, setSubCard] = useState('');
 
@@ -450,6 +450,7 @@ export const VaultFinanceHub: React.FC<Props> = ({ onToast }) => {
               style={{ background: 'var(--bg)', border: '1px solid var(--border)', color: 'var(--ink)' }}
             >
               <option value="monthly">Aylık</option>
+              <option value="quarterly">3 Aylık</option>
               <option value="yearly">Yıllık</option>
             </select>
             <input
@@ -481,7 +482,7 @@ export const VaultFinanceHub: React.FC<Props> = ({ onToast }) => {
                 <div>
                   <div className="text-xs font-bold">{s.name}</div>
                   <div className="text-[11px]" style={{ color: 'var(--muted)' }}>
-                    Her ayın {s.billing_day}. günü • {s.billing_cycle === 'yearly' ? 'Yıllık' : 'Aylık'}
+                    Her ayın {s.billing_day}. günü • {s.billing_cycle === 'yearly' ? 'Yıllık' : s.billing_cycle === 'quarterly' ? '3 Aylık' : 'Aylık'}
                     {s.card_name ? ` • ${s.card_name}` : ''} •{' '}
                     <span style={{ color: s.days_left <= 3 ? '#F59E0B' : 'var(--muted)' }}>
                       {s.days_left === 0 ? 'Bugün çekiliyor' : `${s.days_left} gün kaldı`}

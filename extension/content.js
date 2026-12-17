@@ -214,7 +214,19 @@
           ? `${Math.round(cur.price_try - d.cheaper.price_try).toLocaleString('tr-TR')} ₺ ucuz`
           : `${Math.round(d.cheaper.price_try).toLocaleString('tr-TR')} ₺`;
         statusEl.style.color = '#10B981';
-        statusEl.innerHTML = `<a href="${d.cheaper.url}" target="_blank" style="color:#10B981;text-decoration:underline">${d.cheaper.store_name}: ${diff} ↗</a>`;
+        statusEl.textContent = '';
+        const safeHref = String(d.cheaper.url || '').startsWith('https://') ? d.cheaper.url : '';
+        if (safeHref) {
+          const a = document.createElement('a');
+          a.href = safeHref;
+          a.target = '_blank';
+          a.rel = 'noopener noreferrer';
+          a.style.cssText = 'color:#10B981;text-decoration:underline';
+          a.textContent = `${String(d.cheaper.store_name || 'Mağaza')}: ${diff} ↗`;
+          statusEl.appendChild(a);
+        } else {
+          statusEl.textContent = `${String(d.cheaper.store_name || 'Mağaza')}: ${diff}`;
+        }
         cmpBtn.textContent = 'Bulundu ✓';
       } else {
         statusEl.textContent = 'En iyi fiyat burada görünüyor';

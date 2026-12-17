@@ -3,9 +3,32 @@ use std::time::{Duration, Instant};
 
 const CLOUD_BASE: &str = "https://hayyemarket.com";
 
+fn load_worker_key() -> String {
+    if let Ok(v) = std::env::var("HAYYE_WORKER_KEY") {
+        if !v.trim().is_empty() {
+            return v.trim().to_string();
+        }
+    }
+    if let Ok(local) = std::env::var("LOCALAPPDATA") {
+        let p = std::path::PathBuf::from(local).join("HayyeMarket").join("worker_key.txt");
+        if let Ok(txt) = std::fs::read_to_string(p) {
+            return txt.trim().to_string();
+        }
+    }
+    String::new()
+}
+
 pub fn spawn_cloud_worker() {
     tauri::async_runtime::spawn(async move {
+        let worker_key = load_worker_key();
+        let mut default_headers = reqwest::header::HeaderMap::new();
+        if !worker_key.is_empty() {
+            if let Ok(val) = reqwest::header::HeaderValue::from_str(&worker_key) {
+                default_headers.insert("X-Worker-Key", val);
+            }
+        }
         let client = reqwest::Client::builder()
+            .default_headers(default_headers)
             .timeout(Duration::from_secs(12))
             .build()
             .unwrap_or_default();
@@ -20,7 +43,7 @@ pub fn spawn_cloud_worker() {
                     .post(format!("{}/api/heartbeat", CLOUD_BASE))
                     .json(&serde_json::json!({
                         "worker_id": "pc",
-                        "meta": { "version": "7.1.0" }
+                        "meta": { "version": "7.2.0" }
                     }))
                     .send()
                     .await;

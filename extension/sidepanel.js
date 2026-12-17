@@ -3,23 +3,39 @@ const CLOUD = 'https://hayyemarket.com';
 let pageProduct = null;
 const selectedSizes = new Set();
 
+function esc(s) {
+  return String(s || '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
 async function syncThemeAndWatchlist() {
   const conn = document.getElementById('conn');
   try {
+    const st = await chrome.storage.local.get(['hayye_auth_token']).catch(() => ({}));
+    const tok = String(st?.hayye_auth_token || '').trim();
+    const headers = tok ? { Authorization: `Bearer ${tok}` } : {};
     const [pRes, listRes] = await Promise.all([
       fetch(`${CLOUD}/ping`),
-      fetch(`${CLOUD}/api/products`),
+      fetch(`${CLOUD}/api/products`, { headers }),
     ]);
     const p = await pRes.json();
     conn.textContent = `Bulut v${p.version} ✓`;
     conn.className = 'pill ok';
-    const list = await listRes.json();
     const wEl = document.getElementById('watch');
-    if (!list.length) {
+    if (listRes.status === 401) {
+      wEl.innerHTML = '<div style="font-size:11px;color:var(--muted)">Listeyi görmek için hayyemarket.com hesabınla giriş yap.</div>';
+      return;
+    }
+    const list = await listRes.json();
+    if (!Array.isArray(list) || !list.length) {
       wEl.innerHTML = '<div style="font-size:11px;color:var(--muted)">Henüz ürün yok.</div>';
     } else {
       wEl.innerHTML = list.slice(0, 8).map(item =>
-        `<div class="w-item"><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${item.title}</span><strong style="font-family:monospace;color:var(--acc);flex-shrink:0">${Math.round(item.best_new_try).toLocaleString('tr-TR')} ₺</strong></div>`
+        `<div class="w-item"><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(item.title)}</span><strong style="font-family:monospace;color:var(--acc);flex-shrink:0">${Math.round(item.best_new_try || 0).toLocaleString('tr-TR')} ₺</strong></div>`
       ).join('');
     }
   } catch {

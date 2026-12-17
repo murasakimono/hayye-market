@@ -480,7 +480,7 @@ const MANIFEST_JSON: &str = r##"{
 
 pub fn spawn_bridge_server() {
     tauri::async_runtime::spawn(async move {
-        let addr = format!("0.0.0.0:{}", BRIDGE_PORT);
+        let addr = format!("127.0.0.1:{}", BRIDGE_PORT);
         let mut listener = None;
         for _ in 0..8 {
             match TcpListener::bind(&addr).await {
@@ -1059,7 +1059,7 @@ pub fn spawn_bridge_server() {
                 };
 
                 let resp = format!(
-                    "HTTP/1.1 {}\r\nContent-Type: {}\r\nAccess-Control-Allow-Origin: *\r\nAccess-Control-Allow-Methods: GET, POST, OPTIONS\r\nAccess-Control-Allow-Headers: Content-Type\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                    "HTTP/1.1 {}\r\nContent-Type: {}\r\nAccess-Control-Allow-Origin: https://hayyemarket.com\r\nAccess-Control-Allow-Methods: GET, POST, OPTIONS\r\nAccess-Control-Allow-Headers: Content-Type, Authorization, X-Worker-Key\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
                     status,
                     ctype,
                     body.len(),

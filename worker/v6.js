@@ -14,31 +14,72 @@ const CARRIER_URLS = {
 async function fetchLiveFinance() {
   const assets = [];
   let updatedAt = new Date().toISOString();
+  let usdTry = 0;
 
+  // 1. Kesintisiz Döviz (open.er-api.com — Cloudflare dostu)
   try {
-    const r = await fetch("https://finans.truncgil.com/v4/today.json", {
-      headers: { "User-Agent": "HayyeMarket/6.0" },
-    });
+    const r = await fetch("https://open.er-api.com/v6/latest/USD");
+    if (r.ok) {
+      const j = await r.json();
+      const tryR = Number(j?.rates?.TRY || 0);
+      const eurR = Number(j?.rates?.EUR || 0);
+      const gbpR = Number(j?.rates?.GBP || 0);
+      if (tryR > 20) {
+        usdTry = tryR;
+        assets.push({ code: "USD", name: "ABD Doları", unit: "$", category: "doviz", buying: tryR, selling: tryR, change_pct: 0 });
+        if (eurR > 0) assets.push({ code: "EUR", name: "Euro", unit: "€", category: "doviz", buying: tryR / eurR, selling: tryR / eurR, change_pct: 0 });
+        if (gbpR > 0) assets.push({ code: "GBP", name: "İngiliz Sterlini", unit: "£", category: "doviz", buying: tryR / gbpR, selling: tryR / gbpR, change_pct: 0 });
+      }
+    }
+  } catch {}
+
+  // 2. Kesintisiz Altın (PAXGUSDT = fiziksel ons altın) + BTC + ETH via Binance 24hr ticker
+  if (usdTry > 20) {
+    try {
+      const br = await fetch('https://api.binance.com/api/v3/ticker/24hr?symbols=["PAXGUSDT","BTCUSDT","ETHUSDT"]');
+      if (br.ok) {
+        const list = await br.json();
+        for (const item of Array.isArray(list) ? list : []) {
+          const priceUsd = Number(item.lastPrice || 0);
+          const chg = Number(item.priceChangePercent || 0);
+          if (item.symbol === "PAXGUSDT" && priceUsd > 1500) {
+            const gram = (priceUsd / 31.1034768) * usdTry;
+            assets.unshift(
+              { code: "GRA", name: "Gram Altın", unit: "gr", category: "maden", buying: gram, selling: gram, change_pct: chg },
+              { code: "CEYREKALTIN", name: "Çeyrek Altın", unit: "adet", category: "maden", buying: gram * 1.635, selling: gram * 1.635, change_pct: chg },
+              { code: "CUMHURIYETALTINI", name: "Cumhuriyet Altını", unit: "adet", category: "maden", buying: gram * 6.62, selling: gram * 6.62, change_pct: chg }
+            );
+          } else if (item.symbol === "BTCUSDT" && priceUsd > 1000) {
+            assets.push({ code: "BTC", name: "Bitcoin", unit: "BTC", category: "kripto", buying: priceUsd * usdTry, selling: priceUsd * usdTry, change_pct: chg });
+          } else if (item.symbol === "ETHUSDT" && priceUsd > 100) {
+            assets.push({ code: "ETH", name: "Ethereum", unit: "ETH", category: "kripto", buying: priceUsd * usdTry, selling: priceUsd * usdTry, change_pct: chg });
+          }
+        }
+      }
+    } catch {}
+  }
+
+  // 3. Bonus: Truncgil erişilebilirse Gram Altın / Çeyrek / Cumhuriyet / Gümüş ekle (eksikse tamamla)
+  try {
+    const r = await fetch("https://finans.truncgil.com/v4/today.json", { headers: { "User-Agent": "HayyeMarket/7.2" } });
     if (r.ok) {
       const j = await r.json();
       if (j.Update_Date) updatedAt = j.Update_Date;
-      const defs = [
-        { code: "GRA", name: "Gram Altın", unit: "gr", cat: "maden" },
-        { code: "CEYREKALTIN", name: "Çeyrek Altın", unit: "adet", cat: "maden" },
-        { code: "CUMHURIYETALTINI", name: "Cumhuriyet Altını", unit: "adet", cat: "maden" },
-        { code: "GUMUS", name: "Gram Gümüş", unit: "gr", cat: "maden" },
-        { code: "USD", name: "ABD Doları", unit: "$", cat: "doviz" },
-        { code: "EUR", name: "Euro", unit: "€", cat: "doviz" },
-        { code: "GBP", name: "İngiliz Sterlini", unit: "£", cat: "doviz" },
+      const hasCode = (c) => assets.some((a) => a.code === c);
+      const extras = [
+        { code: "GRA", name: "Gram Altın", unit: "gr" },
+        { code: "CEYREKALTIN", name: "Çeyrek Altın", unit: "adet" },
+        { code: "CUMHURIYETALTINI", name: "Cumhuriyet Altını", unit: "adet" },
+        { code: "GUMUS", name: "Gram Gümüş", unit: "gr" },
       ];
-      for (const d of defs) {
-        const row = j[d.code];
-        if (row && Number(row.Selling) > 0) {
-          assets.push({
-            code: d.code,
-            name: d.name,
-            unit: d.unit,
-            category: d.cat,
+      for (const ex of extras) {
+        const row = j?.[ex.code];
+        if (!hasCode(ex.code) && Number(row?.Selling) > 0) {
+          assets.unshift({
+            code: ex.code,
+            name: ex.name,
+            unit: ex.unit,
+            category: "maden",
             buying: Number(row.Buying || row.Selling),
             selling: Number(row.Selling),
             change_pct: Number(row.Change || 0),
@@ -48,40 +89,7 @@ async function fetchLiveFinance() {
     }
   } catch {}
 
-  // Live BTC & ETH in TRY via CoinGecko simple API
-  try {
-    const cr = await fetch(
-      "https://api.coingecko.com/api/v3/simple/price?ids=bitcoin,ethereum&vs_currencies=try&include_24hr_change=true",
-      { headers: { "User-Agent": "HayyeMarket/6.0" } }
-    );
-    if (cr.ok) {
-      const cj = await cr.json();
-      if (cj?.bitcoin?.try) {
-        assets.push({
-          code: "BTC",
-          name: "Bitcoin",
-          unit: "BTC",
-          category: "kripto",
-          buying: Number(cj.bitcoin.try),
-          selling: Number(cj.bitcoin.try),
-          change_pct: Number((cj.bitcoin.try_24h_change || 0).toFixed(2)),
-        });
-      }
-      if (cj?.ethereum?.try) {
-        assets.push({
-          code: "ETH",
-          name: "Ethereum",
-          unit: "ETH",
-          category: "kripto",
-          buying: Number(cj.ethereum.try),
-          selling: Number(cj.ethereum.try),
-          change_pct: Number((cj.ethereum.try_24h_change || 0).toFixed(2)),
-        });
-      }
-    }
-  } catch {}
-
-  return { updated_at: updatedAt, assets };
+  return { updated_at: updatedAt, live: assets.length > 0, assets };
 }
 
 async function tryCarrierLiveLookup(carrier, trackingNo) {
@@ -262,7 +270,7 @@ export async function handleV6Routes(request, env, path, method, user, json) {
     let monthlyTotal = 0;
     const enriched = items.map((s) => {
       const amt = Number(s.amount_try || 0);
-      const monthly = s.billing_cycle === "yearly" ? amt / 12 : amt;
+      const monthly = s.billing_cycle === "yearly" ? amt / 12 : s.billing_cycle === "quarterly" ? amt / 3 : amt;
       monthlyTotal += monthly;
       let daysLeft = Number(s.billing_day || 1) - todayDay;
       if (daysLeft < 0) daysLeft += 30;
@@ -281,7 +289,7 @@ export async function handleV6Routes(request, env, path, method, user, json) {
     const name = String(b.name || "").trim().slice(0, 60);
     const category = String(b.category || "Dijital").trim().slice(0, 30);
     const amount = Number(b.amount_try || 0);
-    const cycle = b.billing_cycle === "yearly" ? "yearly" : "monthly";
+    const cycle = b.billing_cycle === "yearly" ? "yearly" : b.billing_cycle === "quarterly" ? "quarterly" : "monthly";
     const day = Math.min(31, Math.max(1, Number(b.billing_day || 1)));
     const cardName = String(b.card_name || "").trim().slice(0, 40);
     const note = String(b.note || "").trim().slice(0, 100);
@@ -381,10 +389,10 @@ export async function handleV6Routes(request, env, path, method, user, json) {
     return json({ ok: true });
   }
 
-  // 6. Profil Avatar + Grup Durum Duvarı
+  // 6. Profil Avatar + Grup Durum Duvarı (qa_bot test hesabı gizli)
   if (path === "/api/profile/wall" && method === "GET") {
     const res = await env.DB.prepare(
-      "SELECT id, username, display_name, role, avatar_data, status_text, status_updated_at FROM users ORDER BY id ASC"
+      "SELECT id, username, display_name, role, avatar_data, status_text, status_updated_at FROM users WHERE username != 'qa_bot' ORDER BY id ASC"
     ).all();
     return json(res.results || []);
   }

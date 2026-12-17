@@ -11,7 +11,50 @@ import {
 } from "./extras.js";
 import { handleV6Routes, scrapeCloudEvents, sendUserNtfy, runDailySubscriptionNtfy } from "./v6.js";
 
-const VERSION = "7.1.0";
+const VERSION = "7.2.0";
+
+const loginAttempts = new Map();
+function checkLoginRateLimit(ip) {
+  const now = Date.now();
+  const rec = loginAttempts.get(ip) || { count: 0, resetAt: now + 300_000 };
+  if (now > rec.resetAt) {
+    rec.count = 0;
+    rec.resetAt = now + 300_000;
+  }
+  rec.count++;
+  loginAttempts.set(ip, rec);
+  return rec.count <= 15;
+}
+
+function isWorkerAuthorized(request, env) {
+  const secret = String(env.WORKER_API_KEY || "").trim();
+  if (!secret) return true;
+  const given = String(request.headers.get("X-Worker-Key") || "").trim();
+  return given === secret;
+}
+
+function decodeHtmlEntities(s) {
+  return String(s || "")
+    .replace(/&#x27;|&#39;|&#039;/g, "'")
+    .replace(/&#33;/g, "!")
+    .replace(/&quot;/g, '"')
+    .replace(/&amp;/g, "&")
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function extractBestDealPrice(text, fallbackPrice = 0) {
+  const s = String(text || "");
+  // "1894₺ yerine 1499₺" gibi kalıplarda 'yerine' SONRASINDAKİ indirimli fiyatı al!
+  const afterYerine = s.match(/yerine[^\d]{0,18}(\d{1,3}(?:\.\d{3})+|\d{2,6})(?:[.,]\d{1,2})?\s*(?:₺|TL)/i);
+  if (afterYerine) {
+    const v = Number(afterYerine[1].replace(/\./g, ""));
+    if (v >= 20 && v <= 500000) return v;
+  }
+  return Number(fallbackPrice || 0);
+}
 const PUBLIC_ORIGIN = "https://hayyemarket.com";
 
 const DEFAULT_SETTINGS = {
@@ -151,24 +194,57 @@ let cachedRatesAt = 0;
 async function fetchMarketRates() {
   const now = Date.now();
   if (cachedRates && now - cachedRatesAt < 10 * 60 * 1000) return cachedRates;
-  let usd = 51.28;
-  let eur = 54.93;
-  let goldGram = 6032;
+  let usd = 0;
+  let eur = 0;
+  let goldGram = 0;
+  let live = false;
+
+  // 1. Primary FX (Cloudflare-safe, 7/24 kesintisiz)
   try {
-    const r = await fetch("https://finans.truncgil.com/v4/today.json", {
-      headers: { "User-Agent": "HayyeMarket/6.1" },
-    });
+    const r = await fetch("https://open.er-api.com/v6/latest/USD");
     if (r.ok) {
       const j = await r.json();
-      if (Number(j?.USD?.Selling) > 0) usd = Number(j.USD.Selling);
-      if (Number(j?.EUR?.Selling) > 0) eur = Number(j.EUR.Selling);
-      if (Number(j?.GRA?.Selling) > 0) goldGram = Number(j.GRA.Selling);
+      const tryRate = Number(j?.rates?.TRY || 0);
+      const eurPerUsd = Number(j?.rates?.EUR || 0);
+      if (tryRate > 20) {
+        usd = tryRate;
+        if (eurPerUsd > 0) eur = tryRate / eurPerUsd;
+        live = true;
+      }
     }
   } catch {}
+
+  // 2. Primary Gold (PAXG = 1 troy ons fiziksel altın, Binance public API Cloudflare'ı engellemez)
+  try {
+    const gr = await fetch("https://api.binance.com/api/v3/ticker/price?symbol=PAXGUSDT");
+    if (gr.ok && usd > 20) {
+      const gj = await gr.json();
+      const ozUsd = Number(gj?.price || 0);
+      if (ozUsd > 1500) {
+        goldGram = (ozUsd / 31.1034768) * usd;
+        live = true;
+      }
+    }
+  } catch {}
+
+  // 3. Secondary fallback: truncgil
+  if (!usd || !goldGram) {
+    try {
+      const r = await fetch("https://finans.truncgil.com/v4/today.json", { headers: { "User-Agent": "HayyeMarket/7.2" } });
+      if (r.ok) {
+        const j = await r.json();
+        if (!usd && Number(j?.USD?.Selling) > 0) { usd = Number(j.USD.Selling); live = true; }
+        if (!eur && Number(j?.EUR?.Selling) > 0) eur = Number(j.EUR.Selling);
+        if (!goldGram && Number(j?.GRA?.Selling) > 0) { goldGram = Number(j.GRA.Selling); live = true; }
+      }
+    } catch {}
+  }
+
   cachedRates = {
-    usd_try: Math.round(usd * 100) / 100,
-    eur_try: Math.round(eur * 100) / 100,
-    gold_gram_try: Math.round(goldGram),
+    usd_try: usd > 0 ? Math.round(usd * 100) / 100 : 0,
+    eur_try: eur > 0 ? Math.round(eur * 100) / 100 : 0,
+    gold_gram_try: goldGram > 0 ? Math.round(goldGram) : 0,
+    live,
     updated_at: new Date().toISOString(),
   };
   cachedRatesAt = now;
@@ -746,6 +822,7 @@ export default {
       if (method === "GET" && path === "/api/health-status") return json(await getHealthStatus(env.DB));
 
       if (method === "POST" && path === "/api/heartbeat") {
+        if (!isWorkerAuthorized(request, env)) return json({ error: "Worker anahtarı geçersiz" }, 401);
         const b = await request.json().catch(() => ({}));
         const wid = String(b.worker_id || "pc").slice(0, 32);
         const now = new Date().toISOString();
@@ -808,6 +885,10 @@ export default {
       }
 
       if (method === "POST" && path === "/api/auth/login") {
+        const ip = request.headers.get("CF-Connecting-IP") || "local";
+        if (!checkLoginRateLimit(ip)) {
+          return json({ error: "Çok fazla başarısız deneme. 5 dakika sonra tekrar dene." }, 429);
+        }
         const b = await request.json();
         const username = String(b.username || "").trim().toLowerCase();
         const password = String(b.password || "");
@@ -832,8 +913,9 @@ export default {
         return json({ ok: true });
       }
 
-      // Background Worker Job Queue (PC Rust + Brave Extension)
+      // Background Worker Job Queue (PC Rust + Brave Extension — X-Worker-Key korumalı)
       if (method === "GET" && path === "/api/jobs/next") {
+        if (!isWorkerAuthorized(request, env)) return json({ error: "Worker anahtarı geçersiz" }, 401);
         const worker = (url.searchParams.get("worker") || "pc").toLowerCase();
         const cutoff = new Date(Date.now() - 60_000).toISOString();
         await env.DB.prepare("UPDATE scrape_jobs SET status = 'failed', error = 'Zaman aşımı' WHERE status = 'running' AND updated_at < ?1").bind(cutoff).run();
@@ -849,6 +931,7 @@ export default {
 
       const jobCompleteMatch = path.match(/^\/api\/jobs\/(\d+)\/complete$/);
       if (method === "POST" && jobCompleteMatch) {
+        if (!isWorkerAuthorized(request, env)) return json({ error: "Worker anahtarı geçersiz" }, 401);
         const jid = Number(jobCompleteMatch[1]);
         const b = await request.json().catch(() => ({}));
         const now = new Date().toISOString();
@@ -963,6 +1046,7 @@ export default {
 
       // Brave Extension / PC Sync Push (defaults to admin workspace 1 if no bearer token)
       if (method === "POST" && path === "/api/sync/push") {
+        if (!isWorkerAuthorized(request, env)) return json({ error: "Worker anahtarı geçersiz" }, 401);
         const user = await getCurrentUser(request, env.DB);
         const wsId = user?.id || 1;
         const addedBy = user?.display_name || "Metehan";
@@ -996,8 +1080,9 @@ export default {
         return json({ ok: true, synced });
       }
 
-      // PC Rust worker'dan toplu Sahne etkinliği aktarımı (4 saatte bir tek istek)
+      // PC Rust worker'dan toplu Sahne etkinliği aktarımı (4 saatte bir tek istek — X-Worker-Key korumalı)
       if (method === "POST" && path === "/api/events/bulk") {
+        if (!isWorkerAuthorized(request, env)) return json({ error: "Worker anahtarı geçersiz" }, 401);
         const b = await request.json();
         const evs = Array.isArray(b.events) ? b.events : [];
         const now = new Date().toISOString();
@@ -1362,13 +1447,21 @@ export default {
         }
 
         if (method === "GET" && path === "/api/discover") {
-          const [archRes, tgRes] = await Promise.all([
+          const [archRes, tgRes, st] = await Promise.all([
             env.DB.prepare("SELECT * FROM discover_archive ORDER BY seen_at DESC LIMIT 30").all(),
-            env.DB.prepare("SELECT * FROM telegram_deals WHERE channel != 'ucuz_ucak' AND price_try > 0 ORDER BY posted_at DESC LIMIT 30").all(),
+            env.DB.prepare("SELECT * FROM telegram_deals WHERE channel != 'ucuz_ucak' AND price_try > 0 ORDER BY posted_at DESC LIMIT 45").all(),
+            getSettings(env.DB),
           ]);
+          const muted = String(st?.discover_muted || "")
+            .split(",")
+            .map((x) => x.trim().toLowerCase())
+            .filter((x) => x.length >= 2);
+          const isMuted = (txt) => muted.some((m) => txt.toLowerCase().includes(m));
+          const seenTitles = new Set();
+
           const archItems = (archRes.results || []).map((r) => ({
             id: r.deal_id,
-            title: r.title,
+            title: decodeHtmlEntities(r.title),
             brand: r.brand,
             category: r.category || "tech",
             price_try: Number(r.price_try),
@@ -1383,7 +1476,7 @@ export default {
             badge: r.drop_pct ? `-%${Math.round(r.drop_pct)}` : "FIRSAT",
           }));
           const tgItems = (tgRes.results || []).map((t) => {
-            const title = String(t.title || "");
+            const title = decodeHtmlEntities(t.title);
             const cat = /zara|nike|adidas|ayakkabı|kazak|ceket|tişört|giyim/i.test(title)
               ? "fashion"
               : /parfüm|sephora|gratis|krem|makyaj|kozmetik/i.test(title)
@@ -1392,25 +1485,33 @@ export default {
               ? "home"
               : "tech";
             const pctM = title.match(/%\s*(\d{1,2})/);
-            const drop = pctM ? Number(pctM[1]) : 20;
+            const drop = pctM ? Number(pctM[1]) : 0;
+            const realPrice = extractBestDealPrice(title, t.price_try);
             return {
               id: `tg-${t.id}`,
               title: title.slice(0, 110),
               brand: t.channel_label || `@${t.channel}`,
               category: cat,
-              price_try: Number(t.price_try || 0),
+              price_try: realPrice,
               drop_pct: drop,
               image_url: t.image_url || "",
               url: t.url || `https://t.me/s/${t.channel}`,
               source: `@${t.channel}`,
               offer_count: 1,
-              heat_score: 88,
+              heat_score: drop >= 30 ? 92 : 78,
               is_flash_error: drop >= 35,
               is_new: true,
-              badge: `-%${drop}`,
+              badge: drop > 0 ? `-%${drop}` : "FIRSAT",
             };
           });
-          return json([...tgItems, ...archItems]);
+          const merged = [...tgItems, ...archItems].filter((item) => {
+            if (!item.title || isMuted(item.title)) return false;
+            const key = item.title.toLowerCase().slice(0, 42);
+            if (seenTitles.has(key)) return false;
+            seenTitles.add(key);
+            return true;
+          });
+          return json(merged.slice(0, 40));
         }
         if (method === "GET" && path === "/api/events") {
           const voteWs = activeUser.role === "partner" && activeUser.partner_workspace_id ? Number(activeUser.partner_workspace_id) : activeUser.id;
@@ -1419,11 +1520,28 @@ export default {
             await scrapeCloudEvents(env.DB, "istanbul").catch(() => {});
             evRes = await env.DB.prepare("SELECT * FROM webview_events ORDER BY updated_at DESC LIMIT 150").all();
           }
-          const vRes = await env.DB.prepare("SELECT * FROM user_event_votes WHERE workspace_id = ?1").bind(voteWs).all();
+          const [vRes, st] = await Promise.all([
+            env.DB.prepare("SELECT * FROM user_event_votes WHERE workspace_id = ?1").bind(voteWs).all(),
+            getSettings(env.DB),
+          ]);
+          const radarList = String(st?.artist_radar || "")
+            .split(",")
+            .map((x) => x.trim().toLowerCase())
+            .filter((x) => x.length >= 2);
           const vMap = new Map((vRes.results || []).map((v) => [v.event_id, v]));
           return json((evRes.results || []).map((e) => {
             const v = vMap.get(e.id);
-            return { ...e, matches_radar: false, vote_metehan: v?.vote_metehan || "", vote_ilayda: v?.vote_ilayda || "", ticket_bought: Boolean(v?.ticket_bought) };
+            const cleanTitle = decodeHtmlEntities(e.title);
+            const low = `${cleanTitle} ${e.venue || ""}`.toLowerCase();
+            const matchesRadar = radarList.some((r) => low.includes(r));
+            return {
+              ...e,
+              title: cleanTitle,
+              matches_radar: matchesRadar,
+              vote_metehan: v?.vote_metehan || "",
+              vote_ilayda: v?.vote_ilayda || "",
+              ticket_bought: Boolean(v?.ticket_bought),
+            };
           }));
         }
         if (method === "POST" && path === "/api/events/vote") {
@@ -1529,7 +1647,12 @@ export default {
         });
       }
     } catch {}
-    // 3. Yarın abonelik ödemesi olan kullanıcılara kişisel ntfy hatırlatması (günde 1 kez)
+    // 3. Eski tamamlanmış scrape_jobs kayıtlarını temizle (D1 hızlı kalsın)
+    try {
+      const oldCut = new Date(Date.now() - 2 * 86400_000).toISOString();
+      await env.DB.prepare("DELETE FROM scrape_jobs WHERE status IN ('done','failed') AND updated_at < ?1").bind(oldCut).run();
+    } catch {}
+    // 4. Yarın abonelik ödemesi olan kullanıcılara kişisel ntfy hatırlatması (günde 1 kez)
     try { await runDailySubscriptionNtfy(env.DB); } catch {}
     // 4. Her ayın 1'inde gece 00:00–00:35 UTC arası geçen ayın Sepet Avı 100 TL şampiyonunu info@murasakimono.com'a raporla
     const now = new Date();

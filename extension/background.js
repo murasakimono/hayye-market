@@ -6,6 +6,38 @@ const CLOUD_API = "https://hayyemarket.com";
 let busy = false;
 let lastHeartbeat = 0;
 
+// Güvenlik kara listesi: alışveriş siteleri ve rastgele butikler %100 açık kalır;
+// yerel ağ, banka, e-devlet, mail ve yönetim panelleri asla arka sekmede açılmaz.
+const BLOCKED_HOSTS = [
+  "localhost", "127.0.0.1", "0.0.0.0",
+  "garantibbva.com.tr", "ziraatbank.com.tr", "isbank.com.tr", "yapikredi.com.tr",
+  "akbank.com", "halkbank.com.tr", "vakifbank.com.tr", "enpara.com", "papara.com",
+  "turkiye.gov.tr", "mail.google.com", "accounts.google.com", "dash.cloudflare.com",
+  "github.com", "myaccount.google.com",
+];
+
+function isBlockedUrl(urlStr) {
+  try {
+    const u = new URL(urlStr);
+    if (u.protocol !== "https:") return true;
+    const h = u.hostname.toLowerCase();
+    if (/^(10\.|127\.|192\.168\.|169\.254\.|172\.(1[6-9]|2\d|3[01])\.)/.test(h)) return true;
+    return BLOCKED_HOSTS.some((b) => h === b || h.endsWith("." + b));
+  } catch {
+    return true;
+  }
+}
+
+async function getWorkerHeaders() {
+  try {
+    const st = await chrome.storage.local.get(["hayye_worker_key"]);
+    const key = String(st?.hayye_worker_key || "").trim();
+    return key ? { "Content-Type": "application/json", "X-Worker-Key": key } : { "Content-Type": "application/json" };
+  } catch {
+    return { "Content-Type": "application/json" };
+  }
+}
+
 chrome.sidePanel
   .setPanelBehavior({ openPanelOnActionClick: true })
   .catch(() => {});
@@ -29,10 +61,11 @@ async function sendHeartbeat() {
   if (now - lastHeartbeat < 90000) return;
   lastHeartbeat = now;
   try {
+    const headers = await getWorkerHeaders();
     await fetch(`${CLOUD_API}/api/heartbeat`, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ worker_id: "brave", meta: { version: "7.0.0" } }),
+      headers,
+      body: JSON.stringify({ worker_id: "brave", meta: { version: "7.2.0" } }),
     });
   } catch {}
 }
@@ -42,7 +75,8 @@ async function tick() {
   if (busy) return;
   busy = true;
   try {
-    const resp = await fetch(`${CLOUD_API}/api/jobs/next?worker=brave`);
+    const headers = await getWorkerHeaders();
+    const resp = await fetch(`${CLOUD_API}/api/jobs/next?worker=brave`, { headers });
     if (!resp.ok) return;
     const data = await resp.json();
     const job = data?.job;
@@ -100,8 +134,8 @@ async function runJob(job) {
       ? buildSniperUrl(payload.query || "", payload.platform)
       : payload.url;
 
-  if (!targetUrl || !targetUrl.startsWith("http")) {
-    await completeJob(job.id, { ok: false, error: "Geçersiz URL" });
+  if (!targetUrl || isBlockedUrl(targetUrl)) {
+    await completeJob(job.id, { ok: false, error: "Güvenlik politikası: bu adres arka sekmede açılamaz." });
     return;
   }
 
@@ -148,9 +182,10 @@ async function runJob(job) {
 
 async function completeJob(jobId, body) {
   try {
+    const headers = await getWorkerHeaders();
     await fetch(`${CLOUD_API}/api/jobs/${jobId}/complete`, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers,
       body: JSON.stringify(body),
     });
   } catch {}
