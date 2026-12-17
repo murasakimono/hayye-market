@@ -112,7 +112,11 @@ export const SuperDiscover: React.FC<Props> = ({ isAdmin, onToast, onProductAdde
               {[
                 {
                   label: '✈️ Enuygun Uçak',
-                  url: `https://www.enuygun.com/ucak-bileti/arama/?q=${encodeURIComponent(`${tripFrom} ${tripTo}`)}`,
+                  url: `https://www.enuygun.com/ucak-bileti/`,
+                },
+                {
+                  label: '🚌 Enuygun Otobüs',
+                  url: `https://www.enuygun.com/otobus-bileti/`,
                 },
                 {
                   label: '🚌 Obilet Otobüs/Uçak',

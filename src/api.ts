@@ -357,8 +357,15 @@ export const api = {
     }).then((r) => r.message),
 
   openExternal: (url: string) => {
-    if (isTauri()) return invoke<void>('open_external', { url });
-    window.open(url, '_blank', 'noopener,noreferrer');
+    const clean = String(url || '').trim();
+    if (!clean) return Promise.resolve();
+    const finalUrl = clean.startsWith('http://') || clean.startsWith('https://')
+      ? clean
+      : clean.startsWith('/')
+      ? `https://www.bubilet.com.tr${clean}`
+      : `https://${clean}`;
+    if (isTauri()) return invoke<void>('open_external', { url: finalUrl });
+    window.open(finalUrl, '_blank', 'noopener,noreferrer');
     return Promise.resolve();
   },
 
@@ -500,5 +507,23 @@ export const api = {
     httpJson<{ ok: boolean; watch_size: string }>(`/api/products/${productId}/watch-size`, {
       method: 'POST',
       body: JSON.stringify({ size }),
+    }),
+
+  getNtfyPrefs: () =>
+    httpJson<{ price_drop: boolean; subscriptions: boolean; watch_size: boolean; partner_events: boolean; quiet_hours: boolean }>(
+      '/api/ntfy/prefs'
+    ),
+  saveNtfyPrefs: (prefs: {
+    price_drop: boolean;
+    subscriptions: boolean;
+    watch_size: boolean;
+    partner_events: boolean;
+    quiet_hours: boolean;
+  }) => httpJson<{ ok: boolean; prefs: any }>('/api/ntfy/prefs', { method: 'POST', body: JSON.stringify(prefs) }),
+
+  identifyProductVision: (image_base64: string, gemini_key?: string) =>
+    httpJson<{ ok: boolean; query?: string; error?: string }>('/api/vision/identify', {
+      method: 'POST',
+      body: JSON.stringify({ image_base64, gemini_key }),
     }),
 };

@@ -21,6 +21,10 @@ export const ScreenshotFinderModal: React.FC<Props> = ({
   const [ocrLoading, setOcrLoading] = useState(false);
   const [detectedTitle, setDetectedTitle] = useState('');
   const [detectedPrice, setDetectedPrice] = useState('');
+  const [geminiKey, setGeminiKey] = useState(() => {
+    try { return localStorage.getItem('hayye_gemini_key') || ''; } catch { return ''; }
+  });
+  const [visionBusy, setVisionBusy] = useState(false);
 
   if (!open) return null;
 
@@ -132,6 +136,59 @@ export const ScreenshotFinderModal: React.FC<Props> = ({
         )}
 
         <div className="space-y-2.5">
+          {preview && (
+            <div className="p-2.5 rounded-xl space-y-2" style={{ background: 'var(--surface-2)', border: '1px solid var(--border)' }}>
+              <div className="text-[11px] font-semibold flex items-center justify-between">
+                <span>✨ Yazısız Fotoğraftan AI Tanıma (Gemini Vision)</span>
+                <a
+                  href="https://lens.google.com/"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="underline text-[10px]"
+                  style={{ color: 'var(--accent)' }}
+                >
+                  Google Lens ↗
+                </a>
+              </div>
+              <div className="flex gap-1.5">
+                <input
+                  type="password"
+                  value={geminiKey}
+                  onChange={(e) => {
+                    setGeminiKey(e.target.value);
+                    try { localStorage.setItem('hayye_gemini_key', e.target.value); } catch {}
+                  }}
+                  placeholder="Ücretsiz Gemini API key (1 kez girilir)"
+                  className="flex-1 rounded-lg px-2.5 py-1.5 text-[11px] focus:outline-none"
+                  style={{ background: 'var(--bg)', border: '1px solid var(--border)', color: 'var(--ink)' }}
+                />
+                <button
+                  type="button"
+                  disabled={visionBusy}
+                  onClick={async () => {
+                    setVisionBusy(true);
+                    try {
+                      const r = await api.identifyProductVision(preview, geminiKey);
+                      if (r.ok && r.query) {
+                        setDetectedTitle(r.query);
+                        onToast(`AI tanıdı: ${r.query}`);
+                      } else {
+                        onToast(r.error || 'Tanınamadı');
+                      }
+                    } catch (e) {
+                      onToast(String(e));
+                    } finally {
+                      setVisionBusy(false);
+                    }
+                  }}
+                  className="px-3 py-1.5 rounded-lg text-[11px] font-bold cursor-pointer shrink-0 disabled:opacity-50"
+                  style={{ background: 'var(--accent)', color: 'var(--accent-ink)' }}
+                >
+                  {visionBusy ? 'Tanıyor...' : 'AI ile Tanı'}
+                </button>
+              </div>
+            </div>
+          )}
           <input
             value={detectedTitle}
             onChange={(e) => setDetectedTitle(e.target.value)}

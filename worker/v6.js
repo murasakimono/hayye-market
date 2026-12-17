@@ -340,12 +340,24 @@ export async function handleV6Routes(request, env, path, method, user, json) {
     if (!row) return json({ error: "Kargo bulunamadı." }, 404);
     const probe = await tryCarrierLiveLookup(row.carrier, row.tracking_no);
     const nextStatus = probe.ok && probe.status ? probe.status : row.last_status;
+    let detail = probe.detail;
+    if (!probe.ok) {
+      // Brave eklentisine arka planda kargo sorgu işi bırak
+      try {
+        await env.DB.prepare(
+          "INSERT INTO scrape_jobs (kind, target, payload_json, status, created_at, updated_at) VALUES ('cargo_track','brave',?1,'pending',?2,?2)"
+        )
+          .bind(JSON.stringify({ cargo_id: row.id, carrier: row.carrier, tracking_no: row.tracking_no, url: probe.url }), now)
+          .run();
+        detail = "Brave arka plan kargo sorgu kuyruğuna alındı (~25 sn içinde güncellenir) veya tek tıkla takip sayfasını açabilirsin.";
+      } catch {}
+    }
     await env.DB.prepare(
       "UPDATE cargo_trackings SET last_status = ?1, last_detail = ?2, delivered = ?3, updated_at = ?4 WHERE id = ?5"
     )
-      .bind(nextStatus, probe.detail, probe.delivered ? 1 : row.delivered, now, row.id)
+      .bind(nextStatus, detail, probe.delivered ? 1 : row.delivered, now, row.id)
       .run();
-    return json({ ok: true, live_checked: probe.ok, status: nextStatus, detail: probe.detail, track_url: probe.url });
+    return json({ ok: true, live_checked: probe.ok, status: nextStatus, detail, track_url: probe.url });
   }
 
   const cargoStat = path.match(/^\/api\/cargo\/(\d+)\/status$/);
@@ -583,14 +595,74 @@ export async function handleV6Routes(request, env, path, method, user, json) {
     return json({ ok: true, watch_size: sz });
   }
 
+  // 12. Kişisel Bildirim Tercihleri & Sessiz Saatler (00:00–08:00 TR)
+  if (path === "/api/ntfy/prefs" && method === "GET") {
+    const row = await env.DB.prepare("SELECT ntfy_prefs_json FROM users WHERE id = ?1").bind(user.id).first();
+    let prefs = { price_drop: true, subscriptions: true, watch_size: true, partner_events: true, quiet_hours: true };
+    try { prefs = { ...prefs, ...JSON.parse(row?.ntfy_prefs_json || "{}") }; } catch {}
+    return json(prefs);
+  }
+  if (path === "/api/ntfy/prefs" && method === "POST") {
+    const b = await request.json();
+    const clean = {
+      price_drop: Boolean(b.price_drop ?? true),
+      subscriptions: Boolean(b.subscriptions ?? true),
+      watch_size: Boolean(b.watch_size ?? true),
+      partner_events: Boolean(b.partner_events ?? true),
+      quiet_hours: Boolean(b.quiet_hours ?? true),
+    };
+    await env.DB.prepare("UPDATE users SET ntfy_prefs_json = ?1 WHERE id = ?2").bind(JSON.stringify(clean), user.id).run();
+    return json({ ok: true, prefs: clean });
+  }
+
+  // 13. Gemini Vision Görsel Ürün Tanıma (yazısız fotoğraflar için)
+  if (path === "/api/vision/identify" && method === "POST") {
+    const b = await request.json();
+    const apiKey = String(b.gemini_key || env.GEMINI_API_KEY || "").trim();
+    const imageB64 = String(b.image_base64 || "").replace(/^data:image\/[a-z+]+;base64,/i, "");
+    if (!apiKey) return json({ error: "Gemini API anahtarı gerekli (ücretsiz Google AI Studio anahtarı)." }, 400);
+    if (!imageB64) return json({ error: "Görsel verisi boş." }, 400);
+    try {
+      const gr = await fetch(
+        `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=${encodeURIComponent(apiKey)}`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            contents: [{
+              parts: [
+                { text: "Bu görseldeki ana ürünü (marka, model, renk, kategori) Türkiye'de e-ticaret aramasında en iyi sonuç verecek şekilde kısa tek satır olarak yaz. Sadece ürün arama adını döndür, ekstra açıklama yazma." },
+                { inline_data: { mime_type: "image/jpeg", data: imageB64 } },
+              ],
+            }],
+          }),
+        }
+      );
+      const gj = await gr.json();
+      const text = String(gj?.candidates?.[0]?.content?.parts?.[0]?.text || "").replace(/\s+/g, " ").trim();
+      if (!text) return json({ error: gj?.error?.message || "Ürün tanınamadı." }, 502);
+      return json({ ok: true, query: text.slice(0, 100) });
+    } catch (e) {
+      return json({ error: String(e) }, 502);
+    }
+  }
+
   return null;
 }
 
-export async function sendUserNtfy(db, userId, title, message, tags = ["bell"]) {
+export async function sendUserNtfy(db, userId, title, message, tags = ["bell"], category = "price_drop") {
   try {
-    const row = await db.prepare("SELECT ntfy_topic FROM users WHERE id = ?1").bind(userId).first();
+    const row = await db.prepare("SELECT ntfy_topic, ntfy_prefs_json FROM users WHERE id = ?1").bind(userId).first();
     const topic = String(row?.ntfy_topic || "").trim();
     if (!topic) return false;
+    let prefs = { price_drop: true, subscriptions: true, watch_size: true, partner_events: true, quiet_hours: true };
+    try { prefs = { ...prefs, ...JSON.parse(row?.ntfy_prefs_json || "{}") }; } catch {}
+    if (category && prefs[category] === false) return false;
+    // Sessiz saatler (TR UTC+3: 00:00 - 07:59)
+    if (prefs.quiet_hours) {
+      const trHour = (new Date().getUTCHours() + 3) % 24;
+      if (trHour >= 0 && trHour < 8) return false;
+    }
     const r = await fetch("https://ntfy.sh", {
       method: "POST",
       headers: { "Content-Type": "application/json" },

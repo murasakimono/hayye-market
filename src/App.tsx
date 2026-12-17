@@ -2924,6 +2924,31 @@ export default function App() {
                     )}
                   </div>
 
+                  {/* Altın Bazında Gerçek Değer Köprüsü (Kasa ↔ Ürün) */}
+                  {selected.best_new_try > 0 && (() => {
+                    const goldNow = Math.max(100, rates.gold_gram_try || 6000);
+                    const nowGr = selected.best_new_try / goldNow;
+                    const firstPt = selected.history && selected.history.length > 1 ? selected.history[0] : null;
+                    const firstGr = firstPt && firstPt.price_try > 0 ? firstPt.price_try / goldNow : null;
+                    const diffPct = firstGr ? Math.round(((nowGr - firstGr) / firstGr) * 100) : null;
+                    return (
+                      <div className="p-3 rounded-2xl text-[11px] flex flex-wrap items-center justify-between gap-2" style={{ background: 'var(--surface-2)', border: '1px solid var(--border)' }}>
+                        <span>
+                          💰 Altın karşılığı: <strong className="font-mono-num" style={{ color: 'var(--accent)' }}>{nowGr.toFixed(2)} gr</strong>
+                          {' '}• <span className="font-mono-num">{(selected.best_new_try / 200).toFixed(1)} 🥙</span>
+                        </span>
+                        {diffPct !== null && diffPct !== 0 && (
+                          <span
+                            className="font-mono-num font-bold"
+                            style={{ color: diffPct < 0 ? '#10B981' : '#F43F5E' }}
+                          >
+                            İlk takibe göre {diffPct < 0 ? `${Math.abs(diffPct)}% ucuzladı` : `%${diffPct} arttı`}
+                          </span>
+                        )}
+                      </div>
+                    );
+                  })()}
+
                   {/* Inditex Wave & SINT Timing Card */}
                   {waveInfo && (
                     <div className="p-3.5 rounded-2xl space-y-1" style={{ background: 'color-mix(in srgb, var(--accent) 10%, transparent)', border: '1px solid color-mix(in srgb, var(--accent) 26%, transparent)' }}>

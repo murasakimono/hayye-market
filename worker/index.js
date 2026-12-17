@@ -11,7 +11,7 @@ import {
 } from "./extras.js";
 import { handleV6Routes, scrapeCloudEvents, sendUserNtfy, runDailySubscriptionNtfy } from "./v6.js";
 
-const VERSION = "7.0.0";
+const VERSION = "7.1.0";
 const PUBLIC_ORIGIN = "https://hayyemarket.com";
 
 const DEFAULT_SETTINGS = {
@@ -863,6 +863,24 @@ export default {
           return json({ ok: true, escalated: "brave" });
         }
 
+        // Brave kargo sorgu sonucu
+        if (b.ok && b.result?.cargo_status) {
+          const jRow = await env.DB.prepare("SELECT payload_json FROM scrape_jobs WHERE id = ?1").bind(jid).first();
+          let pld = {};
+          try { pld = JSON.parse(jRow?.payload_json || "{}"); } catch {}
+          if (pld.cargo_id) {
+            const st = String(b.result.cargo_status).slice(0, 40);
+            const det = String(b.result.cargo_detail || "Brave canlı kargo sorgusu").slice(0, 220);
+            const deliv = st === "Teslim Edildi" ? 1 : 0;
+            await env.DB.prepare("UPDATE cargo_trackings SET last_status = ?1, last_detail = ?2, delivered = ?3, updated_at = ?4 WHERE id = ?5")
+              .bind(st, det, deliv, now, Number(pld.cargo_id))
+              .run();
+          }
+          await env.DB.prepare("UPDATE scrape_jobs SET status = 'done', result_json = ?1, updated_at = ?2 WHERE id = ?3")
+            .bind(JSON.stringify(b.result), now, jid).run();
+          return json({ ok: true });
+        }
+
         const status = b.ok ? "done" : "failed";
         await env.DB.prepare("UPDATE scrape_jobs SET status = ?1, result_json = ?2, error = ?3, updated_at = ?4 WHERE id = ?5")
           .bind(status, JSON.stringify(b.result || {}), String(b.error || ""), now, jid).run();
@@ -976,6 +994,37 @@ export default {
           }
         }
         return json({ ok: true, synced });
+      }
+
+      // PC Rust worker'dan toplu Sahne etkinliği aktarımı (4 saatte bir tek istek)
+      if (method === "POST" && path === "/api/events/bulk") {
+        const b = await request.json();
+        const evs = Array.isArray(b.events) ? b.events : [];
+        const now = new Date().toISOString();
+        let saved = 0;
+        for (const e of evs.slice(0, 150)) {
+          if (!e?.id || !e?.title) continue;
+          await env.DB.prepare(
+            `INSERT OR REPLACE INTO webview_events (id, title, category, city, venue, date_label, price_label, image_url, url, source, updated_at)
+             VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11)`
+          )
+            .bind(
+              String(e.id).slice(0, 64),
+              String(e.title).slice(0, 140),
+              String(e.category || "konser"),
+              String(e.city || "İstanbul"),
+              String(e.venue || "İstanbul"),
+              String(e.date_label || "Yakında"),
+              String(e.price_label || "Bilet Al"),
+              String(e.image_url || ""),
+              String(e.url || ""),
+              String(e.source || "Bubilet"),
+              now
+            )
+            .run();
+          saved++;
+        }
+        return json({ ok: true, saved });
       }
 
       // Public Surprise List endpoint (/api/public/list/:code)
@@ -1283,7 +1332,7 @@ export default {
           const waf = isWafHost(targetUrl);
           if (waf) {
             // Try gentle OG preview, fallback gracefully to Brave queue note
-            const p = await scrapeLayer1Cloud(targetUrl);
+            const p = await scrapeLayer1(targetUrl);
             return json({
               ok: p.ok,
               waf_site: true,
@@ -1297,7 +1346,7 @@ export default {
                 : "Bu site WAF korumalı; onaylayınca PC/Brave eklentisi arka planda güncel fiyat ve fotoğrafı çekecek.",
             });
           }
-          const p = await scrapeLayer1Cloud(targetUrl);
+          const p = await scrapeLayer1(targetUrl);
           return json({
             ok: p.ok,
             waf_site: false,

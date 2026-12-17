@@ -487,8 +487,11 @@ export async function handleAuthedExtras(request, env, path, method, activeUser,
     return json({ ok: true });
   }
   if (method === "GET" && path === "/api/telegram/deals") {
-    await refreshTelegramChannels(env.DB);
-    const rows = (await env.DB.prepare("SELECT * FROM telegram_deals ORDER BY posted_at DESC LIMIT 35").all()).results || [];
+    let rows = (await env.DB.prepare("SELECT * FROM telegram_deals ORDER BY posted_at DESC LIMIT 60").all()).results || [];
+    if (rows.length === 0) {
+      await refreshTelegramChannels(env.DB);
+      rows = (await env.DB.prepare("SELECT * FROM telegram_deals ORDER BY posted_at DESC LIMIT 60").all()).results || [];
+    }
     return json(rows);
   }
 
@@ -497,7 +500,20 @@ export async function handleAuthedExtras(request, env, path, method, activeUser,
     return json(await fetchAktuelCatalogs(env.DB));
   }
   if (method === "GET" && path === "/api/dh-deals") {
-    return json(await fetchDonanimHaberDeals());
+    let items = await fetchDonanimHaberDeals();
+    if (!items || items.length === 0) {
+      const tgDh = (await env.DB.prepare("SELECT * FROM telegram_deals WHERE channel = 'dhsicak_firsatlar' ORDER BY posted_at DESC LIMIT 25").all()).results || [];
+      items = tgDh.map((d) => ({
+        id: d.id,
+        title: d.title,
+        url: d.url || "https://t.me/s/dhsicak_firsatlar",
+        price_try: Number(d.price_try || 0),
+        image_url: d.image_url || "",
+        posted_at: d.posted_at,
+        source: "DH Sıcak Fırsatlar",
+      }));
+    }
+    return json(items);
   }
 
   return null;

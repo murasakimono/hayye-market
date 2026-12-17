@@ -11,6 +11,7 @@ pub fn spawn_cloud_worker() {
             .unwrap_or_default();
 
         let mut last_hb = Instant::now() - Duration::from_secs(120);
+        let mut last_events_sync = Instant::now() - Duration::from_secs(14400);
 
         loop {
             if last_hb.elapsed() >= Duration::from_secs(90) {
@@ -19,10 +20,16 @@ pub fn spawn_cloud_worker() {
                     .post(format!("{}/api/heartbeat", CLOUD_BASE))
                     .json(&serde_json::json!({
                         "worker_id": "pc",
-                        "meta": { "version": "7.0.0" }
+                        "meta": { "version": "7.1.0" }
                     }))
                     .send()
                     .await;
+            }
+
+            // Her 4 saatte bir PC Ev-IP'den Bubilet İstanbul tam kataloğunu tek toplu istekle D1'e aktar
+            if last_events_sync.elapsed() >= Duration::from_secs(14400) {
+                last_events_sync = Instant::now();
+                sync_bubilet_events_to_cloud(&client).await;
             }
 
             let next_res = client
@@ -49,6 +56,96 @@ pub fn spawn_cloud_worker() {
             tokio::time::sleep(Duration::from_millis(sleep_ms)).await;
         }
     });
+}
+
+async fn sync_bubilet_events_to_cloud(client: &reqwest::Client) {
+    let pages = [
+        ("https://www.bubilet.com.tr/istanbul", "konser"),
+        ("https://www.bubilet.com.tr/istanbul/etiket/konser", "konser"),
+        ("https://www.bubilet.com.tr/istanbul/etiket/tiyatro", "tiyatro"),
+        ("https://www.bubilet.com.tr/istanbul/etiket/stand-up", "standup"),
+    ];
+    let re_card = match regex::Regex::new(r#"(?is)<a[^>]+href="(/istanbul/etkinlik/[^"]+)"[^>]*>(.{0,1800}?)</a>"#) {
+        Ok(r) => r,
+        Err(_) => return,
+    };
+    let re_title = regex::Regex::new(r#"(?i)(?:title|aria-label|alt)="([^"]{3,140})""#).ok();
+    let re_img = regex::Regex::new(r#"(https://cdn\.bubilet\.com\.tr[^\s"']+)"#).ok();
+    let re_price = regex::Regex::new(r#"(\d{2,5}(?:\.\d{3})?)\s*(?:₺|TL)"#).ok();
+
+    let mut seen = std::collections::HashSet::new();
+    let mut events = Vec::new();
+
+    for (url, default_cat) in pages {
+        let Ok(resp) = client
+            .get(url)
+            .header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36")
+            .send()
+            .await
+        else {
+            continue;
+        };
+        let Ok(html) = resp.text().await else { continue };
+        for cap in re_card.captures_iter(&html) {
+            if events.len() >= 120 {
+                break;
+            }
+            let rel = cap[1].to_string();
+            if !seen.insert(rel.clone()) {
+                continue;
+            }
+            let full = cap[0].to_string();
+            let body = cap[2].to_string();
+            let title = re_title
+                .as_ref()
+                .and_then(|r| r.captures(&full))
+                .map(|c| c[1].trim().to_string())
+                .unwrap_or_default();
+            if title.len() < 3 {
+                continue;
+            }
+            let img = re_img
+                .as_ref()
+                .and_then(|r| r.captures(&body))
+                .map(|c| c[1].replace("&amp;", "&"))
+                .unwrap_or_default();
+            let price = re_price
+                .as_ref()
+                .and_then(|r| r.captures(&body))
+                .map(|c| format!("{} ₺", &c[1]))
+                .unwrap_or_else(|| "Bubilet'te Gör".to_string());
+            let low = title.to_lowercase();
+            let cat = if low.contains("stand") || low.contains("komedi") || low.contains("tolgshow") || low.contains("meksika") {
+                "standup"
+            } else if low.contains("tiyatro") || low.contains("müzikal") || low.contains("oyun") {
+                "tiyatro"
+            } else {
+                default_cat
+            };
+            let clean_slug: String = rel.chars().filter(|c| c.is_ascii_alphanumeric()).collect();
+            let id = format!("cld-bubilet-ist-{}", &clean_slug[..clean_slug.len().min(32)]);
+            events.push(serde_json::json!({
+                "id": id,
+                "title": title,
+                "category": cat,
+                "city": "İstanbul",
+                "venue": "İstanbul",
+                "date_label": "Yakında",
+                "price_label": price,
+                "image_url": img,
+                "url": format!("https://www.bubilet.com.tr{}", rel),
+                "source": "Bubilet"
+            }));
+        }
+    }
+
+    if !events.is_empty() {
+        let _ = client
+            .post(format!("{}/api/events/bulk", CLOUD_BASE))
+            .json(&serde_json::json!({ "events": events }))
+            .send()
+            .await;
+    }
 }
 
 async fn handle_job(client: &reqwest::Client, jid: i64, kind: &str, payload: &serde_json::Value) {

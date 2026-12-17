@@ -14,12 +14,23 @@ export const GuideModal: React.FC<Props> = ({ open, onClose, role = 'user' }) =>
   const [ntfyCopied, setNtfyCopied] = useState(false);
   const [ntfyMsg, setNtfyMsg] = useState<string | null>(null);
   const [ntfyBusy, setNtfyBusy] = useState(false);
+  const [ntfyPrefs, setNtfyPrefs] = useState({
+    price_drop: true,
+    subscriptions: true,
+    watch_size: true,
+    partner_events: true,
+    quiet_hours: true,
+  });
 
   useEffect(() => {
     if (open) {
       api
         .getMyNtfy()
         .then((r) => setNtfyTopic(r.topic || ''))
+        .catch(() => {});
+      api
+        .getNtfyPrefs()
+        .then(setNtfyPrefs)
         .catch(() => {});
     }
   }, [open]);
@@ -185,6 +196,38 @@ export const GuideModal: React.FC<Props> = ({ open, onClose, role = 'user' }) =>
                     </a>
                   </div>
                   {ntfyMsg && <div className="text-[11px] font-semibold">{ntfyMsg}</div>}
+                  <div className="pt-2 flex flex-wrap gap-1.5" style={{ borderTop: '1px solid var(--border)' }}>
+                    {(
+                      [
+                        { k: 'price_drop', l: '📉 Fiyat Düşüşü' },
+                        { k: 'subscriptions', l: '📦 Abonelik' },
+                        { k: 'watch_size', l: '👗 Beden Stoğu' },
+                        { k: 'partner_events', l: '🎟️ Etkinlik/Partner' },
+                        { k: 'quiet_hours', l: '🌙 Sessiz (00–08)' },
+                      ] as const
+                    ).map((item) => {
+                      const on = ntfyPrefs[item.k];
+                      return (
+                        <button
+                          key={item.k}
+                          type="button"
+                          onClick={async () => {
+                            const next = { ...ntfyPrefs, [item.k]: !on };
+                            setNtfyPrefs(next);
+                            await api.saveNtfyPrefs(next).catch(() => {});
+                          }}
+                          className="px-2.5 py-1 rounded-full text-[10px] font-semibold cursor-pointer"
+                          style={{
+                            background: on ? 'color-mix(in srgb, var(--accent) 22%, transparent)' : 'var(--surface-2)',
+                            color: on ? 'var(--accent)' : 'var(--muted)',
+                            border: `1px solid ${on ? 'var(--accent)' : 'var(--border)'}`,
+                          }}
+                        >
+                          {item.l} {on ? '✓' : '○'}
+                        </button>
+                      );
+                    })}
+                  </div>
                 </div>
               )}
             </div>

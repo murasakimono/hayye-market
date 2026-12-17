@@ -54,6 +54,20 @@ async function tick() {
   }
 }
 
+function extractCargoStatus() {
+  const txt = (document.body?.innerText || "").replace(/\s+/g, " ").trim();
+  if (!txt || txt.length < 20) return { ok: false };
+  if (/robot|captcha|doğrulama kodu|güvenlik kodu/i.test(txt) && txt.length < 600) {
+    return { ok: false, captcha: true };
+  }
+  let status = "Transferde";
+  if (/teslim\s*edildi|delivered/i.test(txt)) status = "Teslim Edildi";
+  else if (/da[gğ][ıi]t[ıi]mda|kurye.*da[gğ][ıi]t|out for delivery/i.test(txt)) status = "Dağıtımda";
+  else if (/kargoya\s*verildi|kabul\s*edildi|al[ıi]nd[ıi]/i.test(txt)) status = "Kargoya Verildi";
+  const snippet = txt.slice(0, 180);
+  return { ok: true, cargo_status: status, cargo_detail: `Brave canlı okuma: ${snippet}` };
+}
+
 function buildSniperUrl(query, platform) {
   const q = encodeURIComponent(query);
   const p = String(platform || "Sahibinden").toLowerCase();
@@ -101,7 +115,12 @@ async function runJob(job) {
 
     const [{ result }] = await chrome.scripting.executeScript({
       target: { tabId },
-      func: job.kind === "sniper_scan" ? extractSniperListings : extractUniversalProduct,
+      func:
+        job.kind === "sniper_scan"
+          ? extractSniperListings
+          : job.kind === "cargo_track"
+          ? extractCargoStatus
+          : extractUniversalProduct,
       args: [targetUrl],
     });
 
