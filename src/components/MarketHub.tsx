@@ -16,6 +16,7 @@ import {
 import { api } from '../api';
 import { fmtTry } from '../types';
 import { IpoRunwayPanel, FundsPanel, MarketNewsPanel } from './MarketV91Panels';
+import { MorningPaperPanel, ReportCardPanel } from './MarketV92Panels';
 
 interface Props {
   onToast: (msg: string) => void;
@@ -34,7 +35,7 @@ export const MarketHub: React.FC<Props> = ({ onToast }) => {
   const [onlyMine, setOnlyMine] = useState(false);
   const [addSym, setAddSym] = useState('');
   const [selectedSym, setSelectedSym] = useState<string | null>(null);
-  const [view, setView] = useState<'pusula' | 'pist' | 'fonlar' | 'haber'>('pusula');
+  const [view, setView] = useState<'pusula' | 'pist' | 'fonlar' | 'haber' | 'gazete' | 'karne'>('pusula');
   const [dossier, setDossier] = useState<any>(null);
   const [dossierLoading, setDossierLoading] = useState(false);
   const [showFullCalc, setShowFullCalc] = useState(false);
@@ -396,7 +397,9 @@ export const MarketHub: React.FC<Props> = ({ onToast }) => {
       <div className="flex flex-wrap items-center gap-1.5">
         {[
           { id: 'pusula', label: '🧭 Pusula & Adaylar' },
+          { id: 'gazete', label: '🗞️ Sabah Gazetesi' },
           { id: 'pist', label: '🛫 Halka Arz Pisti' },
+          { id: 'karne', label: '📋 Karne' },
           { id: 'fonlar', label: '🏦 TEFAS Fonlar' },
           { id: 'haber', label: '📰 Haber & KAP (AI)' },
         ].map((t) => (
@@ -415,6 +418,8 @@ export const MarketHub: React.FC<Props> = ({ onToast }) => {
         ))}
       </div>
 
+      {view === 'gazete' && <MorningPaperPanel onToast={onToast} onOpenStock={(sym) => openDossier(sym)} />}
+      {view === 'karne' && <ReportCardPanel onToast={onToast} />}
       {view === 'pist' && <IpoRunwayPanel onToast={onToast} />}
       {view === 'fonlar' && <FundsPanel onToast={onToast} />}
       {view === 'haber' && <MarketNewsPanel onToast={onToast} onOpenStock={(sym) => openDossier(sym)} />}

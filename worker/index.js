@@ -13,8 +13,9 @@ import { handleV6Routes, scrapeCloudEvents, sendUserNtfy, runDailySubscriptionNt
 import { handlePublicV8Routes, handleV8Routes } from "./v8.js";
 import { handleMarketRoutes, runMarketScoringBatch } from "./market/routes.js";
 import { refreshMarketNews, refreshIpoRunway } from "./market/v91.js";
+import { generateMorningBrief, evaluateMatureOutcomes } from "./market/v92.js";
 
-const VERSION = "9.1.0";
+const VERSION = "9.3.0";
 
 // #2.3 D1 tabanlı başarısız giriş deneme sınırı (sadece yanlış şifre sayılır, doğru girişte sıfırlanır)
 async function isLoginBlocked(db, ip) {
@@ -1903,11 +1904,23 @@ export default {
   },
 
   async scheduled(event, env) {
-    // 0. Hafta içi 18:30 TR (15:30 UTC) BIST akşam puanlaması + KAP/RSS haber & halka arz (Workers Paid)
+    // 0a. Hafta içi 08:30 TR (05:30 UTC) Sabah Gazetesi + ntfy manşeti (Workers Paid)
+    if (event?.cron === "30 5 * * 1-5") {
+      try {
+        const users = (await env.DB.prepare("SELECT id, username, role FROM users").all()).results || [];
+        for (const u of users) {
+          const brief = await generateMorningBrief(env, u, "muhabir");
+          await sendUserNtfy(env.DB, u.id, "🗞️ Hayye Sabah Gazetesi", brief.headline, ["newspaper"], "price_drop");
+        }
+      } catch {}
+      return;
+    }
+    // 0b. Hafta içi 18:30 TR (15:30 UTC) BIST akşam puanlaması + KAP/RSS haber & karne (Workers Paid)
     if (event?.cron === "30 15 * * 1-5") {
       try { await refreshMarketNews(env); } catch {}
       try { await refreshIpoRunway(env.DB); } catch {}
       try { await runMarketScoringBatch(env.DB, "1y", 42); } catch {}
+      try { await evaluateMatureOutcomes(env.DB); } catch {}
       return;
     }
     // 1. Telegram indirim kanallarını tazele

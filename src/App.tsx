@@ -68,6 +68,7 @@ import {
 import { sound } from './sound';
 import { THEMES, applyThemeToDom } from './themes';
 import { SurpriseRadarPanel } from './components/SurpriseRadarPanel';
+import { HayyeMonogram, type MonogramMood } from './components/HayyeMonogram';
 import {
   type AuthUser,
   type DiscoverArchiveItem,
@@ -4142,6 +4143,25 @@ export default function App() {
           </motion.div>
         )}
       </AnimatePresence>
+
+      {/* v9.3: Hayye Canlı Monogram Karakteri (Yön B — Veriden gelen duygu + rakam doğrulamalı ses) */}
+      {(() => {
+        const fakeHit = products.find((p) => p.discount_verdict?.status === 'INFLATED_FAKE' || p.legal_discount?.status === 'violation');
+        const dipHit = products.find((p) => p.discount_verdict?.status === 'GENUINE_DIP' || p.discount_verdict?.status === 'GENUINE_DROP');
+        let mood: MonogramMood = 'calm';
+        let line = `${products.length} ürün, ${events.length} etkinlik takipte. Kasa > Piyasa’da 08:30 Sabah Gazetesi ve BIST 100 Pusula hazır.`;
+        if (fakeHit) {
+          mood = 'warning';
+          line = `Dikkat: ${fakeHit.title.slice(0, 42)} için şişirilmiş indirim veya 10 Gün Kuralı ihlali şüphesi var (${Math.round(fakeHit.best_new_try)} ₺).`;
+        } else if (dipHit) {
+          mood = 'happy';
+          line = `Fırsat yakalandı: ${dipHit.title.slice(0, 42)} gerçek dip seviyesinde (${Math.round(dipHit.best_new_try)} ₺).`;
+        } else if (activeTab === 'stage') {
+          mood = 'music';
+          line = `Sahne’de ${events.length} canlı etkinlik var; radarındaki sanatçılar üstte işaretli.`;
+        }
+        return <HayyeMonogram mood={mood} contextLine={line} />;
+      })()}
 
       <AnimatePresence>
         {toast && (

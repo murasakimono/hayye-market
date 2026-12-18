@@ -315,7 +315,7 @@ export async function handleV8Routes(request, env, path, method, user, json) {
           id: `sub-${s.id}`,
           kind: "subscription",
           title: s.name,
-          amount_try: Math.round(Number(s.price_try || 0)),
+          amount_try: Math.round(Number(s.amount_try || 0)),
           date_iso: dt.toISOString().slice(0, 10),
           days_left: daysLeft,
           badge: s.billing_cycle === "yearly" ? "Yıllık" : s.billing_cycle === "quarterly" ? "3 Aylık" : "Aylık",

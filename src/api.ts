@@ -622,4 +622,12 @@ export const api = {
   getMarketFunds: () => httpJson<{ ok: boolean; items: any[] }>('/api/market/funds'),
   getMarketIpos: () => httpJson<{ ok: boolean; items: any[] }>('/api/market/ipos'),
   refreshMarketIpos: () => httpJson<{ ok: boolean; count: number }>('/api/market/ipos/refresh', { method: 'POST' }),
+  getMarketBrief: (tone = 'sakin') => httpJson<{ ok: boolean; brief: any }>(`/api/market/brief?tone=${encodeURIComponent(tone)}`),
+  generateMarketBrief: (tone = 'sakin') =>
+    httpJson<{ ok: boolean; brief: any }>('/api/market/brief/generate', { method: 'POST', body: JSON.stringify({ tone }) }),
+  getMarketReportCard: () => httpJson<any>('/api/market/report-card'),
+  lockMarketWeights: (locked: boolean) =>
+    httpJson<{ ok: boolean; locked: boolean }>('/api/market/weights/lock', { method: 'POST', body: JSON.stringify({ locked }) }),
+  rewriteVoice: (text: string, tone: string) =>
+    httpJson<{ ok: boolean; text: string; tone: string }>('/api/market/voice-rewrite', { method: 'POST', body: JSON.stringify({ text, tone }) }),
 };

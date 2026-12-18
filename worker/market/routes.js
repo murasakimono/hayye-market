@@ -9,6 +9,7 @@ import {
   refreshMarketNews,
   refreshIpoRunway,
 } from "./v91.js";
+import { handleMarketV92Routes } from "./v92.js";
 
 export const CORE_BIST_UNIVERSE = [
   { symbol: "XU100", kind: "index", name: "BIST 100 Endeksi", sector: "Endeks", katilim: 0 },
@@ -226,6 +227,8 @@ export async function handleMarketRoutes(request, env, path, method, user, json)
 
   const v91Res = await handleMarketV91Routes(request, env, path, method, user, json);
   if (v91Res) return v91Res;
+  const v92Res = await handleMarketV92Routes(request, env, path, method, user, json);
+  if (v92Res) return v92Res;
 
   // 1. GET /api/market/overview — Pusula + Adaylar + Isınanlar + Sektör Riski + Portföy
   if (path === "/api/market/overview" && method === "GET") {
