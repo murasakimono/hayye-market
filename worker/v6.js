@@ -999,27 +999,48 @@ export async function handleV6Routes(request, env, path, method, user, json) {
   return null;
 }
 
-export async function sendUserNtfy(db, userId, title, message, tags = ["bell"], category = "price_drop", env = null) {
+export async function sendUserNtfy(db, userId, title, message, tags = ["bell"], category = "price_drop", env = null, opts = {}) {
   try {
     const row = await db.prepare("SELECT ntfy_topic, ntfy_prefs_json FROM users WHERE id = ?1").bind(userId).first();
     const topic = String(row?.ntfy_topic || "").trim();
-    let prefs = { price_drop: true, subscriptions: true, watch_size: true, partner_events: true, quiet_hours: true };
+    let prefs = {
+      price_drop: true,
+      subscriptions: true,
+      watch_size: true,
+      partner_events: true,
+      quiet_hours: true,
+      target_hit: true,
+      low_stock: true,
+      size_back: true,
+      morning_brief: true,
+      rate_alert: true,
+    };
     try { prefs = { ...prefs, ...JSON.parse(row?.ntfy_prefs_json || "{}") }; } catch {}
-    if (category && prefs[category] === false) return false;
+    const effCat = category === "size_back" && prefs.size_back === undefined ? "watch_size" : category;
+    if (effCat && prefs[effCat] === false) return false;
 
-    const cleanTitle = String(title || "Hayye Market").slice(0, 100);
-    const cleanMsg = String(message || "").slice(0, 300);
+    const cleanTitle = String(title || "Hayye Market").slice(0, 120);
+    const cleanMsg = String(message || "").slice(0, 350);
     const nowIso = new Date().toISOString();
+    const productId = opts?.productId ? Number(opts.productId) : null;
+    const clickUrl = String(opts?.url || (productId ? `https://hayyemarket.com/?p=${productId}` : "https://hayyemarket.com"));
 
-    // Sessiz saatler (TR UTC+3: 00:00 - 07:59) -> silme, pending_notifications kuyruğuna yaz!
+    // Sessiz saatler (TR UTC+3: 00:00 - 07:59) -> silme, pending_notifications kuyruğuna yaz + merkeze kaydet!
     if (prefs.quiet_hours) {
       const trHour = (new Date().getUTCHours() + 3) % 24;
       if (trHour >= 0 && trHour < 8) {
         await db
           .prepare(
-            "INSERT INTO pending_notifications (user_id, category, title, message, url, created_at) VALUES (?1,?2,?3,?4,'https://hayyemarket.com',?5)"
+            "INSERT INTO pending_notifications (user_id, category, title, message, url, created_at) VALUES (?1,?2,?3,?4,?5,?6)"
           )
-          .bind(userId, category || "price_drop", cleanTitle, cleanMsg, nowIso)
+          .bind(userId, category || "price_drop", cleanTitle, cleanMsg, clickUrl, nowIso)
+          .run()
+          .catch(() => {});
+        await db
+          .prepare(
+            "INSERT INTO notification_logs (user_id, category, channel, sent_at, title, body, url, product_id) VALUES (?1,?2,'queued',?3,?4,?5,?6,?7)"
+          )
+          .bind(userId, category || "price_drop", nowIso, cleanTitle, cleanMsg, clickUrl, productId)
           .run()
           .catch(() => {});
         return true;
@@ -1027,6 +1048,7 @@ export async function sendUserNtfy(db, userId, title, message, tags = ["bell"], 
     }
 
     let ok = false;
+    const channels = [];
     if (topic) {
       const r = await fetch("https://ntfy.sh", {
         method: "POST",
@@ -1037,33 +1059,34 @@ export async function sendUserNtfy(db, userId, title, message, tags = ["bell"], 
           message: cleanMsg,
           priority: 4,
           tags,
-          click: "https://hayyemarket.com",
+          click: clickUrl,
         }),
       });
       if (r.ok) {
         ok = true;
-        await db
-          .prepare("INSERT INTO notification_logs (user_id, category, channel, sent_at) VALUES (?1,?2,'ntfy',?3)")
-          .bind(userId, category || "price_drop", nowIso)
-          .run()
-          .catch(() => {});
+        channels.push("ntfy");
       }
     }
 
     // Gerçek VAPID Web Push (iPhone PWA / Tarayıcı)
     if (env) {
-      const pushCount = await sendWebPushToUser(env, userId, cleanTitle, cleanMsg, "https://hayyemarket.com");
+      const pushCount = await sendWebPushToUser(env, userId, cleanTitle, cleanMsg, clickUrl);
       if (pushCount > 0) {
         ok = true;
-        await db
-          .prepare("INSERT INTO notification_logs (user_id, category, channel, sent_at) VALUES (?1,?2,'webpush',?3)")
-          .bind(userId, category || "price_drop", nowIso)
-          .run()
-          .catch(() => {});
+        channels.push("webpush");
       }
     }
 
-    return ok;
+    // Z3: Uygulama içi Bildirim Merkezi için tek temiz kayıt (title + body + url + product_id)
+    await db
+      .prepare(
+        "INSERT INTO notification_logs (user_id, category, channel, sent_at, title, body, url, product_id) VALUES (?1,?2,?3,?4,?5,?6,?7,?8)"
+      )
+      .bind(userId, category || "price_drop", channels.join("+") || "inapp", nowIso, cleanTitle, cleanMsg, clickUrl, productId)
+      .run()
+      .catch(() => {});
+
+    return ok || channels.length > 0;
   } catch {
     return false;
   }
@@ -1078,7 +1101,7 @@ export async function flushPendingNotifications(db, env = null) {
   let sent = 0;
   for (const r of rows) {
     await db.prepare("DELETE FROM pending_notifications WHERE id = ?1").bind(r.id).run().catch(() => {});
-    const ok = await sendUserNtfy(db, r.user_id, r.title, r.message, ["bell"], r.category, env);
+    const ok = await sendUserNtfy(db, r.user_id, r.title, r.message, ["bell"], r.category, env, { url: r.url || undefined });
     if (ok) sent++;
   }
   return sent;
@@ -1183,19 +1206,29 @@ export async function scrapeCloudEvents(db, citySlug = "istanbul") {
               return "";
             };
             const img = pickImg(ev.image);
-            const venue = String(ev.location?.name || ev.location?.address?.addressLocality || cityLabel).slice(0, 90);
-            const startRaw = String(ev.startDate || "").slice(0, 16).replace("T", " ");
+            const venue = String(ev.location?.name || ev.location?.address?.addressLocality || cityLabel).replace(/&quot;/g, '"').replace(/&amp;/g, "&").slice(0, 90);
+            const formatIst = (raw) => {
+              const s = String(raw || "").trim();
+              if (!s) return "";
+              if (/Z$|\+00:?00$/i.test(s)) {
+                const ms = Date.parse(s);
+                if (Number.isFinite(ms)) return new Date(ms + 3 * 3600_000).toISOString().slice(0, 16).replace("T", " ");
+              }
+              return s.slice(0, 16).replace("T", " ");
+            };
+            const startRaw = formatIst(ev.startDate);
+            const cleanName = String(name).replace(/&quot;/g, '"').replace(/&amp;/g, "&").replace(/&#39;/g, "'").trim();
             const offers = Array.isArray(ev.offers) ? ev.offers[0] : ev.offers;
             const pNum = Number(offers?.price || offers?.lowPrice || 0);
             const priceLabel = pNum > 0 ? `${Math.round(pNum)} ₺` : "Bilet Al";
-            const cat = detectEventCategory(`${name} ${ev.description || ""}`, t.fallbackCat);
-            const id = `cld-${t.source.toLowerCase()}-${slug}-${name.toLowerCase().replace(/[^a-z0-9]/g, "").slice(0, 28)}`;
+            const cat = detectEventCategory(`${cleanName} ${ev.description || ""}`, t.fallbackCat);
+            const id = `cld-${t.source.toLowerCase()}-${slug}-${cleanName.toLowerCase().replace(/[^a-z0-9]/g, "").slice(0, 28)}`;
 
             await db.prepare(
               `INSERT OR REPLACE INTO webview_events (id, title, category, city, venue, date_label, price_label, image_url, url, source, updated_at)
                VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11)`
             )
-              .bind(id, name.slice(0, 140), cat, cityLabel, venue, startRaw || "Yakında", priceLabel, img, evUrl, t.source, now)
+              .bind(id, cleanName.slice(0, 140), cat, cityLabel, venue, startRaw || "Yakında", priceLabel, img, evUrl, t.source, now)
               .run();
             count++;
           }
@@ -1237,9 +1270,20 @@ export async function scrapeCloudEvents(db, citySlug = "istanbul") {
           const id = `cld-bubilet-${slug}-${relUrl.replace(/[^a-z0-9]/gi, "").slice(-32)}`;
           seenMap.set(relUrl, { id, name, cat, priceLabel, img, evUrl });
         }
-        // Y9: Yeni Bubilet etkinliklerinin detay sayfasından JSON-LD Event (gerçek tarih, mekân, fiyat) çek (en fazla 12/tur)
+        // Y9 + Z5: Yeni Bubilet etkinliklerinin detay sayfasından JSON-LD Event (gerçek tarih TR UTC+3, mekân, fiyat) çek
         const itemsArr = Array.from(seenMap.values());
         let detailFetched = 0;
+        let detailOk = 0;
+        let detailFail = 0;
+        const formatIstDate = (raw) => {
+          const s = String(raw || "").trim();
+          if (!s) return "";
+          if (/Z$|\+00:?00$/i.test(s)) {
+            const ms = Date.parse(s);
+            if (Number.isFinite(ms)) return new Date(ms + 3 * 3600_000).toISOString().slice(0, 16).replace("T", " ");
+          }
+          return s.slice(0, 16).replace("T", " ");
+        };
         for (const item of itemsArr) {
           const existingEv = await db.prepare("SELECT date_label, venue, price_label FROM webview_events WHERE id = ?1").bind(item.id).first();
           let evDate = existingEv?.date_label && existingEv.date_label !== "Yakında" ? existingEv.date_label : "";
@@ -1248,7 +1292,7 @@ export async function scrapeCloudEvents(db, citySlug = "istanbul") {
           if (!evDate && detailFetched < 12) {
             detailFetched++;
             try {
-              const dr = await fetch(item.evUrl, { headers: { "User-Agent": "Mozilla/5.0 Chrome/131.0.0.0" } });
+              const dr = await fetch(item.evUrl, { headers: { "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36", "Accept-Language": "tr-TR,tr;q=0.9" } });
               if (dr.ok) {
                 const dhtml = await dr.text();
                 const dblocks = dhtml.match(/<script[^>]+type=["']application\/ld\+json["'][^>]*>([\s\S]*?)<\/script>/gi) || [];
@@ -1258,7 +1302,7 @@ export async function scrapeCloudEvents(db, citySlug = "istanbul") {
                     const arr = Array.isArray(dp) ? dp : dp["@graph"] ? dp["@graph"] : [dp];
                     const evObj = arr.find((x) => /Event/i.test(String(x?.["@type"] || "")));
                     if (evObj) {
-                      if (evObj.startDate) evDate = String(evObj.startDate).slice(0, 16).replace("T", " ");
+                      if (evObj.startDate) evDate = formatIstDate(evObj.startDate);
                       if (evObj.location?.name) evVenue = String(evObj.location.name).replace(/&quot;/g, '"').replace(/&amp;/g, "&").slice(0, 90);
                       const ofr = Array.isArray(evObj.offers) ? evObj.offers[0] : evObj.offers;
                       const pn = Number(ofr?.lowPrice || ofr?.price || 0);
@@ -1267,8 +1311,14 @@ export async function scrapeCloudEvents(db, citySlug = "istanbul") {
                     }
                   } catch {}
                 }
+                if (evDate) detailOk++;
+                else detailFail++;
+              } else {
+                detailFail++;
               }
-            } catch {}
+            } catch {
+              detailFail++;
+            }
           }
           await db.prepare(
             `INSERT OR REPLACE INTO webview_events (id, title, category, city, venue, date_label, price_label, image_url, url, source, updated_at)
@@ -1277,6 +1327,12 @@ export async function scrapeCloudEvents(db, citySlug = "istanbul") {
             .bind(item.id, item.name.slice(0, 140), item.cat, cityLabel, evVenue || cityLabel, evDate || "Yakında", evPrice, item.img, item.evUrl, "Bubilet", now)
             .run();
           count++;
+        }
+        if (detailFail > 0) {
+          await db.prepare("INSERT INTO cron_runs (name, started_at, finished_at, ok, detail) VALUES ('bubilet_detail', ?1, ?2, ?3, ?4)")
+            .bind(now, new Date().toISOString(), detailOk > 0 ? 1 : 0, `${cityLabel}: ok=${detailOk}, fail=${detailFail}`)
+            .run()
+            .catch(() => {});
         }
       }
     } catch {}

@@ -14,10 +14,14 @@ export const GuideModal: React.FC<Props> = ({ open, onClose, role = 'user' }) =>
   const [ntfyCopied, setNtfyCopied] = useState(false);
   const [ntfyMsg, setNtfyMsg] = useState<string | null>(null);
   const [ntfyBusy, setNtfyBusy] = useState(false);
-  const [ntfyPrefs, setNtfyPrefs] = useState({
+  const [ntfyPrefs, setNtfyPrefs] = useState<Record<string, boolean>>({
     price_drop: true,
+    target_hit: true,
+    low_stock: true,
     subscriptions: true,
     watch_size: true,
+    morning_brief: true,
+    rate_alert: true,
     partner_events: true,
     quiet_hours: true,
   });
@@ -198,13 +202,17 @@ export const GuideModal: React.FC<Props> = ({ open, onClose, role = 'user' }) =>
                     {(
                       [
                         { k: 'price_drop', l: '📉 Fiyat Düşüşü' },
-                        { k: 'subscriptions', l: '📦 Abonelik' },
+                        { k: 'target_hit', l: '🎯 Hedef Fiyat' },
+                        { k: 'low_stock', l: '⚠️ Az Stok' },
                         { k: 'watch_size', l: '👗 Beden Stoğu' },
+                        { k: 'subscriptions', l: '📦 Abonelik' },
+                        { k: 'morning_brief', l: '🗞️ Sabah Gazetesi' },
+                        { k: 'rate_alert', l: '💰 Kur Alarmı' },
                         { k: 'partner_events', l: '🎟️ Etkinlik/Partner' },
                         { k: 'quiet_hours', l: '🌙 Sessiz (00–08)' },
                       ] as const
                     ).map((item) => {
-                      const on = ntfyPrefs[item.k];
+                      const on = ntfyPrefs[item.k] !== false;
                       return (
                         <button
                           key={item.k}

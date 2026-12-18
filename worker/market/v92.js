@@ -298,6 +298,8 @@ export async function generateMorningBrief(env, user) {
 
   const content = {
     brief_date: today,
+    generated_at: now,
+    code_version: "10.7.0",
     headline,
     yesterday_summary: yesterdaySummary,
     weather,
@@ -315,8 +317,8 @@ export async function generateMorningBrief(env, user) {
   };
 
   await db
-    .prepare("INSERT OR REPLACE INTO mk_briefs (user_id, brief_date, content_json, created_at) VALUES (?1,?2,?3,?4)")
-    .bind(user.id, today, JSON.stringify(content), now)
+    .prepare("INSERT OR REPLACE INTO mk_briefs (user_id, brief_date, content_json, created_at, code_version) VALUES (?1,?2,?3,?4,?5)")
+    .bind(user.id, today, JSON.stringify(content), now, "10.7.0")
     .run();
 
   return content;
@@ -325,13 +327,13 @@ export async function generateMorningBrief(env, user) {
 export async function handleMarketV92Routes(request, env, path, method, user, json) {
   if (!path.startsWith("/api/market/")) return null;
 
-  // 1. Sabah Gazetesi (GET sadece okur; bugünün kaydı yoksa 1 kez şablondan üretir)
+  // 1. Sabah Gazetesi (GET sadece okur; bugünün kaydı yoksa veya eski sürümden kalmaysa 1 kez şablondan üretir)
   if (path === "/api/market/brief" && method === "GET") {
     const today = new Date().toISOString().slice(0, 10);
-    const row = await env.DB.prepare("SELECT content_json FROM mk_briefs WHERE user_id = ?1 AND brief_date = ?2")
+    const row = await env.DB.prepare("SELECT content_json, code_version FROM mk_briefs WHERE user_id = ?1 AND brief_date = ?2")
       .bind(user.id, today)
       .first();
-    if (row?.content_json) {
+    if (row?.content_json && row.code_version === "10.7.0") {
       try {
         return json({ ok: true, brief: JSON.parse(row.content_json) });
       } catch {}

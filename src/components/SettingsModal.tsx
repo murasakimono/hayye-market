@@ -295,16 +295,40 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               <span className="text-xs font-semibold" style={{ color: 'var(--accent)' }}>
                 Telefon Bildirimleri (Hedef Fiyat & İndirim)
               </span>
-              <button
-                type="button"
-                disabled={testing}
-                onClick={handleTest}
-                className="px-3 py-1 rounded-full text-[11px] font-semibold flex items-center gap-1 cursor-pointer disabled:opacity-50"
-                style={{ background: 'var(--surface-2)', border: '1px solid var(--border)', color: 'var(--ink)' }}
-              >
-                <Send className="w-3 h-3" />
-                {testing ? 'Gönderiliyor...' : 'Test Gönder'}
-              </button>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={async () => {
+                    try {
+                      const dump = await api.exportBackupJson();
+                      const blob = new Blob([JSON.stringify(dump, null, 2)], { type: 'application/json' });
+                      const u = URL.createObjectURL(blob);
+                      const a = document.createElement('a');
+                      a.href = u;
+                      a.download = `hayye-yedek-${new Date().toISOString().slice(0, 10)}.json`;
+                      a.click();
+                      URL.revokeObjectURL(u);
+                      onToast('💾 Yerel JSON yedeği indirildi ✓');
+                    } catch (e) {
+                      onToast(`Yedek alınamadı: ${String(e)}`);
+                    }
+                  }}
+                  className="px-3 py-1 rounded-full text-[11px] font-semibold cursor-pointer"
+                  style={{ background: 'var(--surface-2)', border: '1px solid var(--border)', color: 'var(--ink)' }}
+                >
+                  💾 Yerel Yedek İndir
+                </button>
+                <button
+                  type="button"
+                  disabled={testing}
+                  onClick={handleTest}
+                  className="px-3 py-1 rounded-full text-[11px] font-semibold flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                  style={{ background: 'var(--surface-2)', border: '1px solid var(--border)', color: 'var(--ink)' }}
+                >
+                  <Send className="w-3 h-3" />
+                  {testing ? 'Gönderiliyor...' : 'Test Gönder'}
+                </button>
+              </div>
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
               <label className="space-y-1 block">

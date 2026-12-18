@@ -24,7 +24,8 @@ export const UnifiedHub: React.FC<Props> = ({ folders, onClose, onToast, initial
   const [raAsset, setRaAsset] = useState<'GOLD' | 'USD' | 'EUR'>('GOLD');
   const [raDir, setRaDir] = useState<'below' | 'above'>('below');
   const [raThresh, setRaThresh] = useState('');
-  const [evds, setEvds] = useState<{ live: boolean; tufe_yoy_pct: number; monthly_pct: number; period: string } | null>(null);
+  const [evds, setEvds] = useState<{ live: boolean; tufe_yoy_pct: number | null; monthly_pct: number | null; period: string } | null>(null);
+  const [steamNote, setSteamNote] = useState('');
   const [tgCode, setTgCode] = useState<{ code: string; command: string } | null>(null);
   const [shortcut, setShortcut] = useState<{ api_key: string; endpoint: string } | null>(null);
   const [loading, setLoading] = useState(false);
@@ -42,6 +43,7 @@ export const UnifiedHub: React.FC<Props> = ({ folders, onClose, onToast, initial
         const r = await api.getGameDeals();
         setFreebies(r.freebies || []);
         setSteamDeals(r.steam_deals || []);
+        setSteamNote(r.steam_note || '');
       } else if (t === 'budgets') {
         const r = await api.getSharedBudgets();
         setBudgets(r.budgets || []);
@@ -119,36 +121,47 @@ export const UnifiedHub: React.FC<Props> = ({ folders, onClose, onToast, initial
         <div className="p-5 overflow-y-auto flex-1 space-y-4">
           {loading && <div className="text-xs text-center py-8" style={{ color: 'var(--muted)' }}>Yükleniyor...</div>}
 
-          {/* 1. Birleşik Takvim */}
+          {/* 1. Birleşik Takvim (Z9: kronolojik + Bu Hafta / Bu Ay / Sonra gruplu) */}
           {!loading && tab === 'calendar' && (
-            <div className="space-y-2.5">
+            <div className="space-y-4">
               {calItems.length === 0 ? (
                 <div className="text-xs text-center py-8" style={{ color: 'var(--muted)' }}>Yaklaşan takvim kaydı yok.</div>
               ) : (
-                calItems.map((it, i) => (
-                  <div key={i} className="p-3 rounded-2xl flex items-center justify-between gap-3" style={{ background: 'var(--surface-2)', border: '1px solid var(--border)' }}>
-                    <div className="min-w-0">
-                      <div className="text-xs font-semibold truncate">{it.icon} {it.title}</div>
-                      <div className="text-[11px] mt-0.5" style={{ color: 'var(--muted)' }}>{it.date} · {it.subtitle}</div>
+                (['Bu Hafta', 'Bu Ay', 'Sonra'] as const).map((grp) => {
+                  const grpItems = calItems.filter((x) => (x.group || 'Sonra') === grp);
+                  if (grpItems.length === 0) return null;
+                  return (
+                    <div key={grp} className="space-y-2">
+                      <div className="text-[11px] font-bold uppercase tracking-wider px-1" style={{ color: 'var(--accent)' }}>
+                        {grp} ({grpItems.length})
+                      </div>
+                      {grpItems.map((it, i) => (
+                        <div key={`${grp}-${i}`} className="p-3 rounded-2xl flex items-center justify-between gap-3" style={{ background: 'var(--surface-2)', border: '1px solid var(--border)' }}>
+                          <div className="min-w-0">
+                            <div className="text-xs font-semibold truncate">{it.icon} {it.title}</div>
+                            <div className="text-[11px] mt-0.5" style={{ color: 'var(--muted)' }}>{it.date} · {it.subtitle}</div>
+                          </div>
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            {it.ics_url && (
+                              <button
+                                onClick={() => api.openExternal(`https://hayyemarket.com${it.ics_url}`)}
+                                className="px-2.5 py-1 rounded-lg text-[10.5px] font-semibold cursor-pointer"
+                                style={{ background: 'var(--accent)', color: 'var(--accent-ink)' }}
+                              >
+                                .ics Takvim
+                              </button>
+                            )}
+                            {it.url && (
+                              <button onClick={() => api.openExternal(it.url)} className="p-1.5 rounded-lg cursor-pointer" style={{ background: 'var(--bg)' }}>
+                                <ExternalLink className="w-3.5 h-3.5" />
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      ))}
                     </div>
-                    <div className="flex items-center gap-1.5 shrink-0">
-                      {it.ics_url && (
-                        <button
-                          onClick={() => api.openExternal(`https://hayyemarket.com${it.ics_url}`)}
-                          className="px-2.5 py-1 rounded-lg text-[10.5px] font-semibold cursor-pointer"
-                          style={{ background: 'var(--accent)', color: 'var(--accent-ink)' }}
-                        >
-                          .ics Takvim
-                        </button>
-                      )}
-                      {it.url && (
-                        <button onClick={() => api.openExternal(it.url)} className="p-1.5 rounded-lg cursor-pointer" style={{ background: 'var(--bg)' }}>
-                          <ExternalLink className="w-3.5 h-3.5" />
-                        </button>
-                      )}
-                    </div>
-                  </div>
-                ))
+                  );
+                })
               )}
             </div>
           )}
@@ -207,12 +220,22 @@ export const UnifiedHub: React.FC<Props> = ({ folders, onClose, onToast, initial
                 <div className="text-xs text-center py-6" style={{ color: 'var(--muted)' }}>Henüz kaydedilmiş bildirim geçmişi yok.</div>
               ) : (
                 notifs.map((n) => (
-                  <div key={n.id} className="p-3 rounded-2xl space-y-0.5" style={{ background: 'var(--surface-2)', border: '1px solid var(--border)' }}>
+                  <div
+                    key={n.id}
+                    onClick={() => { if (n.url && n.url !== 'https://hayyemarket.com') api.openExternal(n.url); }}
+                    className={`p-3 rounded-2xl space-y-0.5 ${n.url && n.url !== 'https://hayyemarket.com' ? 'cursor-pointer hover:opacity-90' : ''}`}
+                    style={{ background: 'var(--surface-2)', border: '1px solid var(--border)' }}
+                  >
                     <div className="flex items-center justify-between gap-2 text-xs font-semibold">
-                      <span>{n.title || 'Bildirim'}</span>
-                      <span className="text-[10px] font-mono-num" style={{ color: 'var(--muted)' }}>{String(n.created_at || '').slice(0, 16).replace('T', ' ')}</span>
+                      <span className="truncate">{n.title || `Bildirim (${n.category || 'genel'})`}</span>
+                      <span className="text-[10px] font-mono-num shrink-0" style={{ color: 'var(--muted)' }}>
+                        {String(n.sent_at || n.created_at || '').slice(0, 16).replace('T', ' ')}
+                      </span>
                     </div>
-                    <div className="text-[11.5px]" style={{ color: 'var(--muted)' }}>{n.body}</div>
+                    {n.body && <div className="text-[11.5px]" style={{ color: 'var(--muted)' }}>{n.body}</div>}
+                    <div className="text-[10px]" style={{ color: 'var(--muted)' }}>
+                      Kanal: {n.channel || 'inapp'} · {n.category || 'genel'}
+                    </div>
                   </div>
                 ))
               )}
@@ -231,16 +254,22 @@ export const UnifiedHub: React.FC<Props> = ({ folders, onClose, onToast, initial
                         {g.image_url && <img src={g.image_url} alt="" className="w-16 h-12 rounded-lg object-cover shrink-0" />}
                         <div className="min-w-0 flex-1">
                           <div className="text-xs font-semibold truncate">{g.title}</div>
-                          <div className="text-[10.5px]" style={{ color: 'var(--muted)' }}>{g.platform} · <span style={{ color: 'var(--accent)' }}>Ücretsiz ({g.worth})</span></div>
+                          <div className="text-[10.5px]" style={{ color: 'var(--muted)' }}>
+                            {g.platform} · <span style={{ color: 'var(--accent)' }}>Ücretsiz ({g.worth})</span>
+                            {g.end_date ? ` · Son: ${String(g.end_date).slice(0, 10)}` : ''}
+                          </div>
                         </div>
                       </div>
                     ))}
                   </div>
                 </div>
               )}
-              {steamDeals.length > 0 && (
+              {steamDeals.length > 0 ? (
                 <div className="space-y-2">
-                  <div className="text-xs font-bold">🔥 Steam Büyük İndirimler (CheapShark · TL Karşılığı)</div>
+                  <div className="flex flex-wrap items-center justify-between gap-1">
+                    <div className="text-xs font-bold">🔥 Steam Büyük İndirimler (CheapShark · ABD \$)</div>
+                    {steamNote && <div className="text-[10px]" style={{ color: 'var(--muted)' }}>{steamNote}</div>}
+                  </div>
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                     {steamDeals.map((d) => (
                       <div key={d.id} onClick={() => api.openExternal(d.url)} className="p-2.5 rounded-2xl flex items-center gap-3 cursor-pointer" style={{ background: 'var(--surface-2)', border: '1px solid var(--border)' }}>
@@ -248,7 +277,7 @@ export const UnifiedHub: React.FC<Props> = ({ folders, onClose, onToast, initial
                         <div className="min-w-0 flex-1">
                           <div className="text-xs font-semibold truncate">{d.title}</div>
                           <div className="text-[11px] font-mono-num">
-                            <strong style={{ color: 'var(--accent)' }}>~{d.price_try} ₺</strong>{' '}
+                            <strong style={{ color: 'var(--accent)' }}>{d.price_note || `~${d.price_try} ₺`}</strong>{' '}
                             <span style={{ color: 'var(--muted)' }}>(-%{d.discount_pct})</span>
                           </div>
                         </div>
@@ -256,6 +285,12 @@ export const UnifiedHub: React.FC<Props> = ({ folders, onClose, onToast, initial
                     ))}
                   </div>
                 </div>
+              ) : (
+                steamNote && (
+                  <div className="p-3 rounded-2xl text-[11px]" style={{ background: 'var(--surface-2)', border: '1px solid var(--border)', color: 'var(--muted)' }}>
+                    ⚠️ {steamNote}
+                  </div>
+                )
               )}
             </div>
           )}
@@ -291,6 +326,9 @@ export const UnifiedHub: React.FC<Props> = ({ folders, onClose, onToast, initial
                         <span>{Number(b.planned_try).toLocaleString('tr-TR')} / {Number(b.target_try).toLocaleString('tr-TR')} ₺ (%{b.pct})</span>
                         <button onClick={async () => { await api.deleteSharedBudget(b.id); await loadTab('budgets'); }} className="text-rose-400 cursor-pointer"><Trash2 className="w-3.5 h-3.5" /></button>
                       </div>
+                    </div>
+                    <div className="text-[10.5px] font-mono-num" style={{ color: 'var(--muted)' }}>
+                      Planlanan: {Number(b.planned_try).toLocaleString('tr-TR')} ₺ · Alınan: <strong>{Number(b.spent_try || 0).toLocaleString('tr-TR')} ₺</strong>
                     </div>
                     <div className="w-full h-2 rounded-full overflow-hidden" style={{ background: 'var(--bg)' }}>
                       <div className="h-full rounded-full" style={{ width: `${Math.min(100, b.pct)}%`, background: b.pct > 95 ? '#F43F5E' : 'var(--accent)' }} />
@@ -329,14 +367,20 @@ export const UnifiedHub: React.FC<Props> = ({ folders, onClose, onToast, initial
                 <div className="p-4 rounded-2xl space-y-1.5" style={{ background: 'var(--surface-2)', border: '1px solid var(--border)' }}>
                   <div className="text-xs font-bold">🏛️ TCMB EVDS Canlı Enflasyon (TÜFE)</div>
                   {evds ? (
-                    <>
-                      <div className="text-sm font-mono-num font-bold" style={{ color: 'var(--accent)' }}>
-                        Yıllık %{evds.tufe_yoy_pct} · Aylık %{evds.monthly_pct}
+                    evds.live && evds.tufe_yoy_pct != null ? (
+                      <>
+                        <div className="text-sm font-mono-num font-bold" style={{ color: 'var(--accent)' }}>
+                          Yıllık %{evds.tufe_yoy_pct} · Aylık %{evds.monthly_pct}
+                        </div>
+                        <div className="text-[10.5px]" style={{ color: 'var(--muted)' }}>
+                          Dönem: {evds.period} · Canlı TCMB EVDS ✓
+                        </div>
+                      </>
+                    ) : (
+                      <div className="text-[11px]" style={{ color: 'var(--muted)' }}>
+                        Canlı EVDS verisi şu an alınamadı ({evds.period || 'bağlantı hatası'}).
                       </div>
-                      <div className="text-[10.5px]" style={{ color: 'var(--muted)' }}>
-                        Dönem: {evds.period} {evds.live ? '· Canlı EVDS ✓' : '· Yedek'}
-                      </div>
-                    </>
+                    )
                   ) : (
                     <div className="text-[11px]" style={{ color: 'var(--muted)' }}>EVDS verisi alınıyor...</div>
                   )}
@@ -388,9 +432,20 @@ export const UnifiedHub: React.FC<Props> = ({ folders, onClose, onToast, initial
                 </div>
                 <div className="space-y-1.5">
                   {rateAlerts.map((a) => (
-                    <div key={a.id} className="px-3 py-2 rounded-xl flex items-center justify-between text-xs" style={{ background: 'var(--bg)' }}>
+                    <div key={a.id} className="px-3 py-2 rounded-xl flex items-center justify-between gap-2 text-xs" style={{ background: 'var(--bg)' }}>
                       <span>{a.asset} {a.direction === 'above' ? '≥' : '≤'} <strong>{a.threshold} ₺</strong> {a.triggered ? '✓ Tetiklendi' : ''}</span>
-                      <button onClick={async () => { await api.deleteRateAlert(a.id); await loadTab('profile'); }} className="text-rose-400 cursor-pointer"><Trash2 className="w-3.5 h-3.5" /></button>
+                      <div className="flex items-center gap-2 shrink-0">
+                        {a.triggered ? (
+                          <button
+                            onClick={async () => { await api.rearmRateAlert(a.id); onToast('Alarm tekrar kuruldu ✓'); await loadTab('profile'); }}
+                            className="px-2 py-0.5 rounded-lg text-[10px] font-bold cursor-pointer"
+                            style={{ background: 'var(--accent)', color: 'var(--accent-ink)' }}
+                          >
+                            Tekrar Kur
+                          </button>
+                        ) : null}
+                        <button onClick={async () => { await api.deleteRateAlert(a.id); await loadTab('profile'); }} className="text-rose-400 cursor-pointer"><Trash2 className="w-3.5 h-3.5" /></button>
+                      </div>
                     </div>
                   ))}
                 </div>

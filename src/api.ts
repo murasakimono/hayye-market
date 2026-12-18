@@ -507,16 +507,20 @@ export const api = {
     }),
 
   getNtfyPrefs: () =>
-    httpJson<{ price_drop: boolean; subscriptions: boolean; watch_size: boolean; partner_events: boolean; quiet_hours: boolean }>(
-      '/api/ntfy/prefs'
-    ),
-  saveNtfyPrefs: (prefs: {
-    price_drop: boolean;
-    subscriptions: boolean;
-    watch_size: boolean;
-    partner_events: boolean;
-    quiet_hours: boolean;
-  }) => httpJson<{ ok: boolean; prefs: any }>('/api/ntfy/prefs', { method: 'POST', body: JSON.stringify(prefs) }),
+    httpJson<{
+      price_drop: boolean;
+      subscriptions: boolean;
+      watch_size: boolean;
+      partner_events: boolean;
+      quiet_hours: boolean;
+      target_hit?: boolean;
+      low_stock?: boolean;
+      size_back?: boolean;
+      morning_brief?: boolean;
+      rate_alert?: boolean;
+    }>('/api/ntfy/prefs'),
+  saveNtfyPrefs: (prefs: Record<string, boolean>) =>
+    httpJson<{ ok: boolean; prefs: any }>('/api/ntfy/prefs', { method: 'POST', body: JSON.stringify(prefs) }),
 
   identifyProductVision: (image_base64: string, gemini_key?: string) =>
     httpJson<{ ok: boolean; query?: string; error?: string }>('/api/vision/identify', {
@@ -696,9 +700,10 @@ export const api = {
   addRateAlert: (p: { asset: 'USD' | 'EUR' | 'GOLD'; direction: 'above' | 'below'; threshold: number }) =>
     httpJson<{ ok: boolean; id: number }>('/api/rate-alerts', { method: 'POST', body: JSON.stringify(p) }),
   deleteRateAlert: (id: number) => httpJson<{ ok: boolean }>(`/api/rate-alerts/${id}`, { method: 'DELETE' }),
+  rearmRateAlert: (id: number) => httpJson<{ ok: boolean }>(`/api/rate-alerts/${id}/rearm`, { method: 'POST' }),
   getNotificationCenter: () => httpJson<{ ok: boolean; items: any[] }>('/api/notifications/center'),
   getUnifiedCalendar: () => httpJson<{ ok: boolean; items: any[] }>('/api/calendar/unified'),
-  getGameDeals: () => httpJson<{ ok: boolean; freebies: any[]; steam_deals: any[] }>('/api/deals/games'),
+  getGameDeals: () => httpJson<{ ok: boolean; freebies: any[]; steam_deals: any[]; steam_note?: string }>('/api/deals/games'),
   renameProduct: (productId: number, display_name: string) =>
     httpJson<{ ok: boolean; display_name: string }>(`/api/products/${productId}/rename`, {
       method: 'POST',
@@ -708,5 +713,5 @@ export const api = {
     httpJson<{ ok: boolean; reserved: boolean }>(`/api/products/${productId}/gift-reserve`, { method: 'POST' }),
   exportBackupJson: () => httpJson<any>('/api/backup/export'),
   getSpotifyAuthUrl: () => httpJson<{ ok: boolean; auth_url: string }>('/api/spotify/auth-url'),
-  getEvdsInflation: () => httpJson<{ ok: boolean; live: boolean; tufe_yoy_pct: number; monthly_pct: number; period: string }>('/api/evds/inflation'),
+  getEvdsInflation: () => httpJson<{ ok: boolean; live: boolean; tufe_yoy_pct: number | null; monthly_pct: number | null; period: string }>('/api/evds/inflation'),
 };

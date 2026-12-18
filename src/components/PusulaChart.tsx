@@ -479,7 +479,7 @@ export const PusulaChart: React.FC<Props> = ({
                   : `Ölçülüyor (${Math.min(20, selectedStock.maturity_days || 0)}/20 gün)`}
               </span>
               <span style={{ color: (selectedStock.momentum ?? 0) >= 0 ? '#34D399' : '#FDA4AF' }}>
-                5g Momentum: {(selectedStock.momentum ?? 0) >= 0 ? `+${selectedStock.momentum ?? 0}` : selectedStock.momentum}
+                20g BIST'e göre: {(selectedStock.momentum ?? 0) >= 0 ? `+${selectedStock.momentum ?? 0}%` : `${selectedStock.momentum}%`}
               </span>
             </div>
 

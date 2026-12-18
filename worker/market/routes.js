@@ -390,8 +390,8 @@ export async function handleMarketRoutes(request, env, path, method, user, json)
         if (base > 0) relMomentum = Math.max(-30, Math.min(30, Math.round(((last - base) / base) * 100 - xuRet20)));
       }
       const prev5Score = trList.length >= 2 ? Number(trList[0].score) : curScore;
-      const scoreDelta = Math.round(curScore - prev5Score);
-      const momentum5d = relMomentum !== 0 ? relMomentum : Math.max(-30, Math.min(30, scoreDelta));
+      // N-9: 20g BIST 100 aşırı getiri birimini saf tut; bar yoksa null yerine 0 döndür, puan farkıyla karıştırma
+      const momentum5d = sBars.length >= 2 ? relMomentum : 0;
 
       stocks.push({
         id: inst.id,
@@ -465,6 +465,19 @@ export async function handleMarketRoutes(request, env, path, method, user, json)
       return { ...pt, current_price_try: cur, current_value_try: Math.round(val), live_pnl_try: pnlTry, live_pnl_pct: pnlPct };
     });
 
+    // N-8: Aday listesi boşsa nedenini şeffafça hesapla
+    let latestSignalDate = "";
+    for (const s of stocks) {
+      if (s.signal_date && s.signal_date > latestSignalDate) latestSignalDate = s.signal_date;
+    }
+    const candidateSummary = {
+      buy_count: stocks.filter((s) => s.score >= buyThreshold).length,
+      speculative_filtered: stocks.filter((s) => s.score >= buyThreshold && s.speculative_flag).length,
+      already_watched: stocks.filter((s) => s.score >= buyThreshold && s.watched).length,
+      dismissed_count: disSet.size,
+      max_score: stocks.reduce((m, s) => Math.max(m, s.score || 0), -999),
+    };
+
     return json({
       ok: true,
       regime,
@@ -473,6 +486,8 @@ export async function handleMarketRoutes(request, env, path, method, user, json)
       confidence_ready: Boolean(rc.ready),
       maturity_days: Number(rc.maturity_days || 0),
       bist100_close: bist100Close,
+      latest_signal_date: latestSignalDate,
+      candidate_summary: candidateSummary,
       scored_count: stocks.filter((s) => s.price_try > 0).length,
       total_count: stocks.length,
       sector_warning: sectorWarning,

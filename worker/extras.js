@@ -39,7 +39,18 @@ function decodeHtml(s) {
 }
 
 function parsePriceFromText(txt) {
-  const m = String(txt || "").match(/([0-9]{1,3}(?:\.[0-9]{3})+|[0-9]{2,6})(?:,([0-9]{1,2}))?\s*(?:₺|TL|tl)/);
+  const s = String(txt || "");
+  // Z12: Önce "kuponla/kodla/sepette X ₺" son fiyatını yakala
+  const finalM = s.match(/(?:kuponla|kodla|sepette|indirimle|düşüyor|fiyat[ıi]?\s*:?)\s*([0-9]{1,3}(?:\.[0-9]{3})+|[0-9]{2,6})(?:,([0-9]{1,2}))?\s*(?:₺|TL|tl)/i);
+  if (finalM) {
+    const fv = parseFloat(`${finalM[1].replace(/\./g, "")}.${finalM[2] || "00"}`);
+    if (Number.isFinite(fv) && fv >= 10 && fv <= 5000000) return fv;
+  }
+  // Kupon eşiği / kupon tutarı ("3.000₺ ve üzerine 750₺ indirim kuponu") ürün fiyatı olarak okunmasın
+  const stripped = s
+    .replace(/([0-9]{1,3}(?:\.[0-9]{3})+|[0-9]{2,6})(?:,[0-9]{1,2})?\s*(?:₺|TL|tl)\s*(?:ve\s*üzeri\w*|üzeri\w*|alt\s*limit\w*|indirim\w*|kupon\w*|puan\w*|hediye\w*|çek\w*)/gi, " ")
+    .replace(/(?:sepette|ek|net)\s*([0-9]{1,3}(?:\.[0-9]{3})+|[0-9]{2,6})(?:,[0-9]{1,2})?\s*(?:₺|TL|tl)\s*(?:indirim|kupon)/gi, " ");
+  const m = stripped.match(/([0-9]{1,3}(?:\.[0-9]{3})+|[0-9]{2,6})(?:,([0-9]{1,2}))?\s*(?:₺|TL|tl)/);
   if (!m) return 0;
   const v = parseFloat(`${m[1].replace(/\./g, "")}.${m[2] || "00"}`);
   return Number.isFinite(v) && v >= 10 && v <= 5000000 ? v : 0;

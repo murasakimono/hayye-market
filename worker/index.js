@@ -18,7 +18,7 @@ import { detectStockFromHtml, detectProductCategory, searchCategoryStores, isStr
 import { extractPlatformSizesAndColors, handleBoutiquesRoute } from "./boutiques.js";
 import { handlePublicV105Routes, handleAuthedV105Routes, checkRateAlerts } from "./v10_5.js";
 
-const VERSION = "10.6.0";
+const VERSION = "10.7.0";
 
 // #2.3 D1 tabanlı başarısız giriş deneme sınırı (sadece yanlış şifre sayılır, doğru girişte sıfırlanır)
 async function isLoginBlocked(db, ip) {
@@ -1285,20 +1285,21 @@ async function insertOffer(db, pid, storeName, sellerName, priceTry, url, nowIso
   const stockStatus = stock?.stock_status || (stock?.in_stock === 0 || stock?.in_stock === false ? "out_of_stock" : "in_stock");
   const inStockInt = stockStatus === "out_of_stock" ? 0 : 1;
   const stockNote = String(stock?.stock_note || "").slice(0, 60);
+  const matchScore = Number.isFinite(Number(stock?.match_score)) ? Number(stock.match_score) : 100;
   await db
     .prepare("DELETE FROM offers WHERE product_id = ?1 AND lower(ltrim(store_name, '/')) = lower(?2)")
     .bind(pid, cleanStore)
     .run();
   await db
     .prepare(
-      "INSERT INTO offers (product_id, store_name, seller_name, price_try, shipping_try, in_stock, stock_status, stock_note, url, updated_at) VALUES (?1, ?2, ?3, ?4, 0, ?5, ?6, ?7, ?8, ?9)"
+      "INSERT INTO offers (product_id, store_name, seller_name, price_try, shipping_try, in_stock, stock_status, stock_note, match_score, url, updated_at) VALUES (?1, ?2, ?3, ?4, 0, ?5, ?6, ?7, ?8, ?9, ?10)"
     )
-    .bind(pid, cleanStore, cleanSeller, pr, inStockInt, stockStatus, stockNote, url || "", nowIso)
+    .bind(pid, cleanStore, cleanSeller, pr, inStockInt, stockStatus, stockNote, matchScore, url || "", nowIso)
     .run();
 }
 
-// Y1: Bildirim yağmuru önleyici — her (product_id, kind) için durum geçişi + 24 saat soğuma
-async function shouldSendProductAlert(db, productId, kind, currentValue, cooldownHours = 24) {
+// Y1 + N-12: Bildirim yağmuru önleyici — sadece gerçekten gönderilince kaydedilir!
+async function canSendProductAlert(db, productId, kind, currentValue, cooldownHours = 24) {
   try {
     const row = await db
       .prepare("SELECT last_value, last_sent_at FROM alert_state WHERE product_id = ?1 AND kind = ?2")
@@ -1310,18 +1311,54 @@ async function shouldSendProductAlert(db, productId, kind, currentValue, cooldow
       if (ageMs < cooldownHours * 3600_000) return false;
       if (String(row.last_value || "") === String(currentValue || "") && ageMs < 72 * 3600_000) return false;
     }
+    return true;
+  } catch {
+    return true;
+  }
+}
+
+async function markProductAlertSent(db, productId, kind, currentValue) {
+  try {
     await db
       .prepare(
         `INSERT INTO alert_state (product_id, kind, last_value, last_sent_at)
          VALUES (?1, ?2, ?3, ?4)
          ON CONFLICT(product_id, kind) DO UPDATE SET last_value = excluded.last_value, last_sent_at = excluded.last_sent_at`
       )
-      .bind(productId, kind, String(currentValue || ""), new Date(nowMs).toISOString())
+      .bind(productId, kind, String(currentValue || ""), new Date().toISOString())
       .run();
-    return true;
-  } catch {
-    return true;
+  } catch {}
+}
+
+function isValidApparelSize(raw) {
+  const s = String(raw || "").trim();
+  if (!s || s.length > 40) return false;
+  const seg = s.includes("/") ? s.split("/").pop().trim() : s;
+  if (/^(ara|diğer|tümü|seç|seçiniz|beden|renk|adet|stok|haber ver)$/i.test(seg)) return false;
+  if (/^(XXS|XS|S|M|L|XL|XXL|2XL|3XL|4XL|XS\/S|S\/M|M\/L|L\/XL|SMALL|MEDIUM|LARGE|X[\s-]?LARGE|TEK EBAT|STANDART|ONE SIZE|OS)$/i.test(seg)) return true;
+  if (/^([2-5][0-9])(\.[05])?$/.test(seg)) {
+    const n = parseFloat(seg);
+    return n >= 24 && n <= 52;
   }
+  if (/^(W\d{2}\/L\d{2}|\d{2}\/\d{2})$/i.test(seg)) return true;
+  return false;
+}
+
+function matchesWatchSize(sizeStr, watchSize) {
+  const target = String(watchSize || "").trim().toUpperCase();
+  if (!target) return false;
+  const u = String(sizeStr || "").trim().toUpperCase();
+  const seg = u.includes("/") ? u.split("/").pop().trim() : u;
+  return u === target || seg === target;
+}
+
+async function logCronRun(db, name, startedAt, ok, detail = "") {
+  try {
+    await db
+      .prepare("INSERT INTO cron_runs (name, started_at, finished_at, ok, detail) VALUES (?1, ?2, ?3, ?4, ?5)")
+      .bind(name, startedAt, new Date().toISOString(), ok ? 1 : 0, String(detail || "").slice(0, 400))
+      .run();
+  } catch {}
 }
 
 async function upsertProduct(db, data, env = null) {
@@ -1334,7 +1371,7 @@ async function upsertProduct(db, data, env = null) {
   const cleanTitle = title ? cleanProductTitle(title) : "";
   const modelCode = extractModelCode(cleanTitle);
   const existing = primary_url
-    ? await db.prepare("SELECT id, title, folder_id, target_price_try FROM products WHERE primary_url = ?1 AND workspace_id = ?2 AND primary_url != ''")
+    ? await db.prepare("SELECT id, title, display_name, folder_id, target_price_try FROM products WHERE primary_url = ?1 AND workspace_id = ?2 AND primary_url != ''")
         .bind(primary_url, workspace_id).first()
     : null;
 
@@ -1378,51 +1415,80 @@ async function upsertProduct(db, data, env = null) {
   if (Array.isArray(color_variants) && color_variants.length > 0 && pid) {
     await db.prepare("UPDATE products SET color_variants = ?1 WHERE id = ?2").bind(JSON.stringify(color_variants), pid).run();
   }
-  if (Array.isArray(sizes) && sizes.length > 0 && pid) {
-    // Önceki beden stoğunu oku ki sadece YOK -> VAR geçişinde bildirim gitsin (Y1)
-    const wRow = await db.prepare("SELECT watch_size, sizes_json, workspace_id, title FROM products WHERE id = ?1").bind(pid).first();
+  // Z6: Gelen beden listesini sıkı sözlükle doğrula ("Ara", "Diğer" vb. çöp verileri reddet!)
+  const cleanSizes = Array.isArray(sizes) ? sizes.filter((s) => isValidApparelSize(s?.size)) : [];
+  if (cleanSizes.length > 0 && pid) {
+    // Önceki beden stoğunu oku ki sadece YOK -> VAR geçişinde bildirim gitsin (Y1 + N-6)
+    const wRow = await db.prepare("SELECT watch_size, sizes_json, workspace_id, title, display_name FROM products WHERE id = ?1").bind(pid).first();
     let prevSizes = [];
     try { prevSizes = JSON.parse(wRow?.sizes_json || "[]"); } catch {}
-    await db.prepare("UPDATE products SET sizes_json = ?1 WHERE id = ?2").bind(JSON.stringify(sizes), pid).run();
+    await db.prepare("UPDATE products SET sizes_json = ?1 WHERE id = ?2").bind(JSON.stringify(cleanSizes), pid).run();
     if (wRow?.watch_size) {
       const targetSz = String(wRow.watch_size).toUpperCase();
-      const hit = sizes.find((s) => String(s.size || "").toUpperCase() === targetSz && s.in_stock);
-      const wasInStock = prevSizes.some((s) => String(s.size || "").toUpperCase() === targetSz && s.in_stock);
-      if (hit && !wasInStock && (await shouldSendProductAlert(db, pid, `size_back:${targetSz}`, "in_stock", 24))) {
-        await sendUserNtfy(
+      const hit = cleanSizes.find((s) => matchesWatchSize(s.size, targetSz) && s.in_stock);
+      const wasInStock = prevSizes.some((s) => matchesWatchSize(s.size, targetSz) && s.in_stock);
+      if (hit && !wasInStock && (await canSendProductAlert(db, pid, `size_back:${targetSz}`, "in_stock", 24))) {
+        const sent = await sendUserNtfy(
           db,
           Number(wRow.workspace_id || 1),
           "👗 Beden Stoğa Girdi!",
-          `${wRow.title} (${wRow.watch_size} beden) stoğa döndü!`,
+          `${wRow.display_name || wRow.title} (${wRow.watch_size} beden) stoğa döndü!`,
           ["shirt", "fire"],
           "size_back",
-          env
+          env,
+          { productId: pid }
         );
+        if (sent) await markProductAlertSent(db, pid, `size_back:${targetSz}`, "in_stock");
       }
     }
   }
 
-  if (price_try > 0 && pid) {
+  let effectivePrice = Number(price_try || 0);
+  // Z2: >%40 ani fiyat düşüşü anomalisi doğrulaması (ör. shopify_json kuruş/varyant hatası)
+  if (effectivePrice > 0 && pid && prevBest > 0 && effectivePrice < prevBest * 0.6) {
+    let rejected = false;
+    if (primary_url && !isWafHost(primary_url)) {
+      try {
+        const check = await scrapeLayer1(primary_url);
+        if (check?.ok && check.price_try > 0 && Math.abs(check.price_try - prevBest) / prevBest < 0.35 && Math.abs(check.price_try - effectivePrice) / prevBest > 0.25) {
+          await db.prepare("INSERT INTO scrape_anomalies (product_id, url, old_price, new_price, source, note, created_at) VALUES (?1,?2,?3,?4,?5,?6,?7)")
+            .bind(pid, primary_url, prevBest, effectivePrice, source || "unknown", `Doğrulanan fiyat: ${check.price_try}`, now)
+            .run().catch(() => {});
+          effectivePrice = Number(check.price_try);
+          rejected = true;
+        }
+      } catch {}
+    }
+    if (!rejected && source === "shopify_json" && effectivePrice < prevBest * 0.5) {
+      await db.prepare("INSERT INTO scrape_anomalies (product_id, url, old_price, new_price, source, note, created_at) VALUES (?1,?2,?3,?4,?5,?6,?7)")
+        .bind(pid, primary_url || "", prevBest, effectivePrice, source, "Şüpheli >%50 shopify_json düşüşü reddedildi", now)
+        .run().catch(() => {});
+      effectivePrice = 0;
+    }
+  }
+
+  if (effectivePrice > 0 && pid) {
+    const prodLabel = existing?.display_name || cleanTitle || existing?.title || "Ürün";
     const cleanStore = cleanStoreName(store_name, primary_url);
     const effStockStatus = stock_status || (in_stock === 0 || in_stock === false ? "out_of_stock" : "in_stock");
-    await insertOffer(db, pid, cleanStore, seller_name || cleanStore, price_try, primary_url || "", now, {
+    await insertOffer(db, pid, cleanStore, seller_name || cleanStore, effectivePrice, primary_url || "", now, {
       in_stock,
       stock_status: effStockStatus,
       stock_note,
     });
-    // F-1.6: Sahte aciliyet takibi ("Son 2 ürün" kaç gündür aynı kalıyor?)
+    // F-1.6 + N-5: Sahte aciliyet takibi ("Son 2 ürün" — hem in_stock hem out_of_stock'ta sıfırla!)
     if (effStockStatus === "low_stock") {
       await db.prepare("UPDATE products SET low_stock_since = COALESCE(low_stock_since, ?1) WHERE id = ?2").bind(now, pid).run().catch(() => null);
-    } else if (effStockStatus === "in_stock") {
+    } else {
       await db.prepare("UPDATE products SET low_stock_since = NULL WHERE id = ?1").bind(pid).run().catch(() => null);
     }
-    // F-4.11: Yeni giyim/ayakkabı ürününde kişisel beden profilinden otomatik watch_size ata
+    // F-4.11 + N-6: Yeni giyim/ayakkabı ürününde kişisel beden profilinden otomatik watch_size ata (\bbot\b)
     if (!existing?.id) {
       try {
         const sp = await db.prepare("SELECT top_size, bottom_size, shoe_size FROM user_size_profile WHERE user_id = ?1").bind(workspace_id).first();
         if (sp) {
           const lowT = `${cleanTitle} ${primary_url}`.toLowerCase();
-          const autoSz = /ayakkabı|sneaker|bot|loafer|nike|adidas|lntstep|wunder/.test(lowT)
+          const autoSz = /ayakkabı|sneaker|\bbot\b|loafer|nike|adidas|lntstep|wunder/.test(lowT)
             ? sp.shoe_size
             : /pantolon|jean|şort|etek|eşofman altı/.test(lowT)
             ? sp.bottom_size
@@ -1433,18 +1499,20 @@ async function upsertProduct(db, data, env = null) {
         }
       } catch {}
     }
-    // Y1: Tek birleşik bildirim hattı (çift gönderim yok!) + alert_state geçiş ve 24s soğuma koruması
+    // Y1 + N-12: Tek birleşik bildirim hattı + gönderim başarılıysa alert_state yaz
     if (prevStockStatus === "out_of_stock" && effStockStatus !== "out_of_stock") {
-      if (await shouldSendProductAlert(db, pid, "stock_back", effStockStatus, 24)) {
-        const ttl = `🎉 STOĞA GELDİ: ${cleanTitle || existing?.title}`;
-        const msg = `${cleanStore} stoğa geri döndü! Güncel fiyat: ${price_try.toLocaleString("tr-TR")} ₺`;
-        await sendUserNtfy(db, workspace_id, ttl, msg, ["tada", "fire"], "size_back", env);
+      if (await canSendProductAlert(db, pid, "stock_back", effStockStatus, 24)) {
+        const ttl = `🎉 STOĞA GELDİ: ${prodLabel}`;
+        const msg = `${cleanStore} stoğa geri döndü! Güncel fiyat: ${effectivePrice.toLocaleString("tr-TR")} ₺`;
+        const sent = await sendUserNtfy(db, workspace_id, ttl, msg, ["tada", "fire"], "size_back", env, { productId: pid });
+        if (sent) await markProductAlertSent(db, pid, "stock_back", effStockStatus);
       }
     } else if (prevStockStatus === "in_stock" && effStockStatus === "low_stock") {
-      if (await shouldSendProductAlert(db, pid, "low_stock", stock_note || "low", 24)) {
-        const ttl = `⚠️ TÜKENİYOR (${stock_note || "Son ürünler"}): ${cleanTitle || existing?.title}`;
-        const msg = `${cleanStore} — ${price_try.toLocaleString("tr-TR")} ₺`;
-        await sendUserNtfy(db, workspace_id, ttl, msg, ["warning"], "low_stock", env);
+      if (await canSendProductAlert(db, pid, "low_stock", stock_note || "low", 24)) {
+        const ttl = `⚠️ TÜKENİYOR (${stock_note || "Son ürünler"}): ${prodLabel}`;
+        const msg = `${cleanStore} — ${effectivePrice.toLocaleString("tr-TR")} ₺`;
+        const sent = await sendUserNtfy(db, workspace_id, ttl, msg, ["warning"], "low_stock", env, { productId: pid });
+        if (sent) await markProductAlertSent(db, pid, "low_stock", stock_note || "low");
       }
     }
     // V2 + N1: Fiyat değişmediyse 24 saatte bir satır; aynı gün içinde daha düşük flaş fiyat görülürse min_price güncellenir!
@@ -1454,29 +1522,35 @@ async function upsertProduct(db, data, env = null) {
       .first();
     const lastAgeMs = lastHist?.ts ? Date.now() - new Date(lastHist.ts).getTime() : 999_999_999;
     const sameDay = lastHist?.ts && String(lastHist.ts).slice(0, 10) === now.slice(0, 10);
-    if (sameDay && price_try < Number(lastHist.min_price || lastHist.price_try)) {
+    if (sameDay && effectivePrice < Number(lastHist.min_price || lastHist.price_try)) {
       await db.prepare("UPDATE price_history SET min_price = ?1, price_try = ?2 WHERE id = ?3")
-        .bind(price_try, price_try, lastHist.id).run();
-    } else if (!lastHist || Math.abs(Number(lastHist.price_try) - price_try) >= 0.5 || lastAgeMs > 24 * 3600_000) {
+        .bind(effectivePrice, effectivePrice, lastHist.id).run();
+    } else if (!lastHist || Math.abs(Number(lastHist.price_try) - effectivePrice) >= 0.5 || lastAgeMs > 24 * 3600_000) {
       await db
         .prepare("INSERT INTO price_history (product_id, ts, price_try, min_price, usd_rate, source) VALUES (?1, ?2, ?3, ?3, ?4, ?5)")
-        .bind(pid, now, price_try, Math.max(1, usd_rate || 51), source || "cloud")
+        .bind(pid, now, effectivePrice, Math.max(1, usd_rate || 51), source || "cloud")
         .run();
     }
 
     const targetP = existing?.target_price_try != null ? Number(existing.target_price_try) : null;
-    if (targetP && price_try <= targetP) {
-      if (await shouldSendProductAlert(db, pid, "target_hit", String(targetP), 24)) {
-        const ttl = `🎯 Hedef Fiyat Yakalandı: ${title || existing?.title}`;
-        const msg = `Güncel: ${price_try.toLocaleString("tr-TR")} ₺ (Hedef: ${targetP.toLocaleString("tr-TR")} ₺) — ${cleanStore}`;
-        await sendUserNtfy(db, workspace_id, ttl, msg, ["dart", "moneybag"], "target_hit", env);
+    if (targetP && effectivePrice > targetP * 1.03) {
+      // N-12: Fiyat hedefin %3 üstüne çıktıysa target_hit kilidini tekrar kur
+      await db.prepare("DELETE FROM alert_state WHERE product_id = ?1 AND kind = 'target_hit'").bind(pid).run().catch(() => {});
+    }
+    if (targetP && effectivePrice <= targetP && (prevBest === 0 || prevBest > targetP)) {
+      if (await canSendProductAlert(db, pid, "target_hit", String(targetP), 24)) {
+        const ttl = `🎯 Hedef Fiyat Yakalandı: ${prodLabel}`;
+        const msg = `Güncel: ${effectivePrice.toLocaleString("tr-TR")} ₺ (Hedef: ${targetP.toLocaleString("tr-TR")} ₺) — ${cleanStore}`;
+        const sent = await sendUserNtfy(db, workspace_id, ttl, msg, ["dart", "moneybag"], "target_hit", env, { productId: pid });
+        if (sent) await markProductAlertSent(db, pid, "target_hit", String(targetP));
       }
-    } else if (prevBest > 0 && price_try <= prevBest * 0.95) {
-      if (await shouldSendProductAlert(db, pid, "price_drop", String(Math.round(price_try)), 24)) {
-        const dropPct = Math.round(((prevBest - price_try) / prevBest) * 100);
-        const ttl = `📉 %${dropPct} Fiyat Düşüşü: ${title || existing?.title}`;
-        const msg = `${prevBest.toLocaleString("tr-TR")} ₺ → ${price_try.toLocaleString("tr-TR")} ₺ (${cleanStore})`;
-        await sendUserNtfy(db, workspace_id, ttl, msg, ["chart_with_downwards_trend"], "price_drop", env);
+    } else if (prevBest > 0 && effectivePrice <= prevBest * 0.95) {
+      if (await canSendProductAlert(db, pid, "price_drop", String(Math.round(effectivePrice)), 24)) {
+        const dropPct = Math.round(((prevBest - effectivePrice) / prevBest) * 100);
+        const ttl = `📉 %${dropPct} Fiyat Düşüşü: ${prodLabel}`;
+        const msg = `${prevBest.toLocaleString("tr-TR")} ₺ → ${effectivePrice.toLocaleString("tr-TR")} ₺ (${cleanStore})`;
+        const sent = await sendUserNtfy(db, workspace_id, ttl, msg, ["chart_with_downwards_trend"], "price_drop", env, { productId: pid });
+        if (sent) await markProductAlertSent(db, pid, "price_drop", String(Math.round(effectivePrice)));
       }
     }
   }
@@ -1776,6 +1850,32 @@ export default {
               if (curStorePrice > 0 && pr >= curStorePrice) continue;
               await insertOffer(env.DB, pid, ofr.store_name, ofr.seller_name || ofr.store_name, pr, ofr.url || "", now);
             }
+          } else if (jobRow?.kind === "find_stores_pc" && jobPayload.product_id) {
+            // Z7: find_stores_pc tekliflerini iş tamamlandığı anda D1'e kaydet (istemci modalı kapatsa bile kaybolmasın!)
+            const pid = Number(jobPayload.product_id);
+            const refP = Number(jobPayload.ref_price || 0);
+            const cat = String(jobPayload.category || "fashion");
+            const srcTitle = String(jobPayload.title || "");
+            let added = 0;
+            const candidates = [];
+            for (const ofr of b.result.offers || []) {
+              const pr = Number(ofr.price_try || 0);
+              if (pr > 0 && ofr.url) {
+                if (isStrictProductMatch(srcTitle, refP, ofr.title || ofr.store_name || "", ofr.url, pr, cat)) {
+                  await insertOffer(env.DB, pid, ofr.store_name || "Mağaza", ofr.seller_name || ofr.store_name || "Mağaza", pr, ofr.url, now, { ...ofr, match_score: 90 });
+                  added++;
+                } else {
+                  candidates.push({ store_name: ofr.store_name || "Mağaza", title: ofr.title || ofr.store_name || "Benzer ilan", price_try: pr, url: ofr.url });
+                }
+              }
+            }
+            for (const c of b.result.candidates || []) {
+              if (c.url) candidates.push(c);
+            }
+            await env.DB.prepare("UPDATE scrape_jobs SET result_json = ?1 WHERE id = ?2")
+              .bind(JSON.stringify({ ...b.result, saved_added: added, filtered_candidates: candidates.slice(0, 6) }), jid)
+              .run()
+              .catch(() => {});
           } else if (jobRow?.kind === "sniper_scan" && Array.isArray(b.result.listings)) {
             const maxP = Number(jobPayload.max_price_try || 0);
             const hits = b.result.listings.filter((l) => Number(l.price_try) > 0 && (!maxP || Number(l.price_try) <= maxP));
@@ -1897,7 +1997,7 @@ export default {
         const v105Res = await handleAuthedV105Routes(request, env, path, method, activeUser, visibleWs, json);
         if (v105Res) return v105Res;
 
-        // F-8.7 & F-9.3: Tam Yerel JSON Yedek Dışa Aktarımı
+        // F-8.7 & F-9.3 + Z11: Tam Yerel JSON Yedek Dışa Aktarımı (gizli hediye bilgisi sızmaz, partner ürünleri ayrılır)
         if (method === "GET" && path === "/api/backup/export") {
           const ph = visibleWs.map((_, i) => `?${i + 1}`).join(",");
           const [prods, subs, budgets, alerts, custBoutiques] = await Promise.all([
@@ -1907,18 +2007,24 @@ export default {
             env.DB.prepare("SELECT * FROM rate_alerts WHERE user_id = ?1").bind(activeUser.id).all(),
             env.DB.prepare("SELECT * FROM boutiques WHERE user_id = ?1").bind(activeUser.id).all(),
           ]);
+          const allProds = (prods.results || []).map((p) =>
+            Number(p.workspace_id) === Number(activeUser.id) ? { ...p, gift_reserved_by: null } : p
+          );
+          const ownProducts = allProds.filter((p) => Number(p.workspace_id) === Number(activeUser.id));
+          const partnerProducts = allProds.filter((p) => Number(p.workspace_id) !== Number(activeUser.id));
           return json({
             exported_at: new Date().toISOString(),
             version: VERSION,
             user: activeUser.username,
-            products: prods.results || [],
+            products: ownProducts,
+            partner_products: partnerProducts,
             subscriptions: subs.results || [],
             budgets: budgets.results || [],
             rate_alerts: alerts.results || [],
             custom_boutiques: custBoutiques.results || [],
           });
         }
-        // Y4: Asenkron mağaza arama / PC iş durumu sorgusu (GET /api/jobs/:id)
+        // Y4 + Z7: Asenkron mağaza arama / PC iş durumu sorgusu (GET /api/jobs/:id — sahiplik kontrolü)
         if (method === "GET" && path.startsWith("/api/jobs/")) {
           const jid = Number(path.split("/").pop());
           if (!jid) return json({ error: "Geçersiz job id" }, 400);
@@ -1928,27 +2034,14 @@ export default {
           let payload = {};
           try { result = row.result_json ? JSON.parse(row.result_json) : null; } catch {}
           try { payload = row.payload_json ? JSON.parse(row.payload_json) : {}; } catch {}
-          let added = 0;
-          const candidates = [];
-          if (row.status === "done" && row.kind === "find_stores_pc" && result && payload.product_id) {
-            const nowIso = new Date().toISOString();
-            const refP = Number(payload.ref_price || 0);
-            const cat = String(payload.category || "fashion");
-            const srcTitle = String(payload.title || "");
-            for (const ofr of result.offers || []) {
-              if (Number(ofr.price_try || 0) > 0 && ofr.url) {
-                if (isStrictProductMatch(srcTitle, refP, ofr.title || ofr.store_name || "", ofr.url, Number(ofr.price_try), cat)) {
-                  await insertOffer(env.DB, Number(payload.product_id), ofr.store_name || "Mağaza", ofr.seller_name || ofr.store_name || "Mağaza", Number(ofr.price_try), ofr.url, nowIso, ofr);
-                  added++;
-                } else {
-                  candidates.push({ store_name: ofr.store_name || "Mağaza", title: ofr.title || ofr.store_name || "Benzer ilan", price_try: Number(ofr.price_try), url: ofr.url });
-                }
-              }
-            }
-            for (const c of result.candidates || []) {
-              if (c.url) candidates.push(c);
-            }
-          }
+          const ownerWs = Number(payload.workspace_id || 1);
+          if (!visibleWs.includes(ownerWs)) return json({ error: "İş bulunamadı" }, 404);
+          const added = Number(result?.saved_added || 0);
+          const candidates = Array.isArray(result?.filtered_candidates)
+            ? result.filtered_candidates
+            : Array.isArray(result?.candidates)
+            ? result.candidates
+            : [];
           return json({ ok: true, id: row.id, status: row.status, added, candidates: candidates.slice(0, 6), error: row.error || "" });
         }
         const mktRes = await handleMarketRoutes(request, env, path, method, activeUser, json);
@@ -2661,27 +2754,49 @@ export default {
   },
 
   async scheduled(event, env) {
-    // 0a. Hafta içi 08:30 TR (05:30 UTC) Sabah Gazetesi + sessiz saat kuyruğu + ntfy/push manşeti
-    if (event?.cron === "30 5 * * 1-5") {
-      try { await flushPendingNotifications(env.DB, env); } catch {}
+    const cronStarted = new Date().toISOString();
+    const cronExpr = String(event?.cron || "");
+    // 0a. Hafta içi 08:30 TR (05:30 UTC, MON-FRI) Sabah Gazetesi + sessiz saat kuyruğu + ntfy/push manşeti
+    if (cronExpr === "30 5 * * MON-FRI" || cronExpr === "30 5 * * 1-5") {
+      const notes = [];
+      let allOk = true;
+      try {
+        const fl = await flushPendingNotifications(env.DB, env);
+        notes.push(`flush=${fl}`);
+      } catch (e) { allOk = false; notes.push(`flush_err=${String(e?.message || e).slice(0, 60)}`); }
       try {
         const users = (await env.DB.prepare("SELECT id, username, role FROM users").all()).results || [];
         for (const u of users) {
           const brief = await generateMorningBrief(env, u);
           await sendUserNtfy(env.DB, u.id, "🗞️ Hayye Sabah Gazetesi", brief.headline, ["newspaper"], "morning_brief", env);
         }
-      } catch {}
+        notes.push(`briefs=${users.length}`);
+      } catch (e) { allOk = false; notes.push(`brief_err=${String(e?.message || e).slice(0, 80)}`); }
+      await logCronRun(env.DB, "morning_brief", cronStarted, allOk, notes.join("; "));
       return;
     }
-    // 0b. Hafta içi 18:30 TR (15:30 UTC) BIST akşam puanlaması + haber + temel + karne + ağırlık ayarı
-    if (event?.cron === "30 15 * * 1-5") {
-      try { await fetchMarketRates(env.DB); } catch {}
-      try { await refreshMarketNews(env); } catch {}
-      try { await refreshIpoRunway(env.DB); } catch {}
-      try { await refreshFundamentals(env.DB); } catch {}
-      try { await runMarketScoringBatch(env.DB, "1y", 100); } catch {}
-      try { await evaluateMatureOutcomes(env.DB); } catch {}
-      try { await maybeAutoTuneWeights(env.DB); } catch {}
+    // 0b. Hafta içi 18:30 TR (15:30 UTC, MON-FRI) BIST akşam kapanış puanlaması + karne + ağırlık ayarı (Z1)
+    if (cronExpr === "30 15 * * MON-FRI" || cronExpr === "30 15 * * 1-5") {
+      const notes = [];
+      let allOk = true;
+      try { await fetchMarketRates(env.DB); notes.push("rates=ok"); } catch (e) { allOk = false; notes.push(`rates_err=${String(e?.message || e).slice(0, 60)}`); }
+      try {
+        const sc = await runMarketScoringBatch(env.DB, "1y", 100);
+        notes.push(`scored=${sc?.scored ?? "?"}`);
+      } catch (e) { allOk = false; notes.push(`score_err=${String(e?.message || e).slice(0, 80)}`); }
+      try { await evaluateMatureOutcomes(env.DB); notes.push("outcomes=ok"); } catch (e) { allOk = false; notes.push(`out_err=${String(e?.message || e).slice(0, 60)}`); }
+      try { await maybeAutoTuneWeights(env.DB); notes.push("tune=ok"); } catch (e) { allOk = false; notes.push(`tune_err=${String(e?.message || e).slice(0, 60)}`); }
+      await logCronRun(env.DB, "market_close_scoring", cronStarted, allOk, notes.join("; "));
+      return;
+    }
+    // 0b2. Hafta içi 18:45 TR (15:45 UTC, MON-FRI) KAP/Ekonomi haberleri + Halka Arz + Temel Oranlar (Z1 ayrı cron)
+    if (cronExpr === "45 15 * * MON-FRI") {
+      const notes = [];
+      let allOk = true;
+      try { await refreshMarketNews(env); notes.push("news=ok"); } catch (e) { allOk = false; notes.push(`news_err=${String(e?.message || e).slice(0, 60)}`); }
+      try { await refreshIpoRunway(env.DB); notes.push("ipos=ok"); } catch (e) { allOk = false; notes.push(`ipo_err=${String(e?.message || e).slice(0, 60)}`); }
+      try { await refreshFundamentals(env.DB); notes.push("fund=ok"); } catch (e) { allOk = false; notes.push(`fund_err=${String(e?.message || e).slice(0, 60)}`); }
+      await logCronRun(env.DB, "market_news_ipo_fund", cronStarted, allOk, notes.join("; "));
       return;
     }
     // 0c. Sessiz saatlerden çıkan bekleyen bildirimleri gönder (08:00 TR sonrası)
@@ -2766,5 +2881,6 @@ export default {
     if (now.getUTCDate() === 1 && now.getUTCHours() === 0 && now.getUTCMinutes() < 35) {
       try { await sendMonthlyWinnerReport(env.DB, sendAlerts, null, env); } catch {}
     }
+    await logCronRun(env.DB, "tick_30m", cronStarted, true, `usd=${usdRate}`);
   },
 };

@@ -12,15 +12,60 @@ function escapeIcs(s) {
 
 function parseEventDateForIcs(dateLabel) {
   const s = String(dateLabel || "").trim();
+  if (!s || /^yakında$/i.test(s)) return null;
   const isoM = s.match(/^(\d{4})-(\d{2})-(\d{2})(?:[ T](\d{2}):(\d{2}))?/);
   if (isoM) {
     const [, y, m, d, hh = "20", mm = "00"] = isoM;
     return `${y}${m}${d}T${hh}${mm}00`;
   }
-  // Fallback: 7 days from now 20:00
-  const dt = new Date(Date.now() + 7 * 86400_000);
-  const pad = (n) => String(n).padStart(2, "0");
-  return `${dt.getUTCFullYear()}${pad(dt.getUTCMonth() + 1)}${pad(dt.getUTCDate())}T200000`;
+  const trM = s.match(/(\d{1,2})\s+(ocak|şubat|mart|nisan|mayıs|haziran|temmuz|ağustos|eylül|ekim|kasım|aralık)(?:\s+(\d{4}))?(?:.*?(\d{1,2}):(\d{2}))?/i);
+  if (trM) {
+    const months = { ocak: "01", "şubat": "02", mart: "03", nisan: "04", "mayıs": "05", haziran: "06", temmuz: "07", "ağustos": "08", "eylül": "09", ekim: "10", "kasım": "11", "aralık": "12" };
+    const m = months[trM[2].toLowerCase()];
+    if (m) {
+      const y = trM[3] || String(new Date().getUTCFullYear());
+      const d = trM[1].padStart(2, "0");
+      const hh = (trM[4] || "20").padStart(2, "0");
+      const mm = (trM[5] || "00").padStart(2, "0");
+      return `${y}${m}${d}T${hh}${mm}00`;
+    }
+  }
+  return null;
+}
+
+function istanbulTodayIso() {
+  return new Date(Date.now() + 3 * 3600_000).toISOString().slice(0, 10);
+}
+
+function computeSubNextDueIso(sub) {
+  const today = istanbulTodayIso();
+  if (sub.renewal_date && /^\d{4}-\d{2}-\d{2}$/.test(String(sub.renewal_date)) && String(sub.renewal_date) >= today) {
+    return String(sub.renewal_date);
+  }
+  const [ty, tm, td] = today.split("-").map(Number);
+  const day = Math.min(28, Math.max(1, Number(sub.billing_day || 1)));
+  let y = ty, m = tm;
+  if (day < td) {
+    m += 1;
+    if (m > 12) { m = 1; y += 1; }
+  }
+  return `${y}-${String(m).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
+}
+
+function parseTrIpoEndDateIso(txt) {
+  const s = String(txt || "").trim();
+  if (!s || /ertelendi/i.test(s)) return null;
+  if (/^\d{4}-\d{2}-\d{2}$/.test(s)) return s;
+  const months = { ocak: 1, "şubat": 2, mart: 3, nisan: 4, "mayıs": 5, haziran: 6, temmuz: 7, "ağustos": 8, "eylül": 9, ekim: 10, "kasım": 11, "aralık": 12 };
+  const matches = [...s.matchAll(/(\d{1,2})\s*(ocak|şubat|mart|nisan|mayıs|haziran|temmuz|ağustos|eylül|ekim|kasım|aralık)(?:\s+(\d{4}))?/gi)];
+  if (matches.length === 0) return null;
+  const last = matches[matches.length - 1];
+  const day = Number(last[1]);
+  const mon = months[last[2].toLowerCase()];
+  const yearM = s.match(/(20\d{2})/);
+  const year = last[3] ? Number(last[3]) : yearM ? Number(yearM[1]) : new Date().getUTCFullYear();
+  if (!mon || !day) return null;
+  return `${year}-${String(mon).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
 }
 
 // Public routes (no session needed: .ics calendar file + X-Shortcut-Key iPhone Shortcut add)
@@ -31,6 +76,7 @@ export async function handlePublicV105Routes(request, env, path, method, jsonFn,
     const ev = await env.DB.prepare("SELECT * FROM webview_events WHERE id = ?1").bind(evId).first();
     if (!ev) return new Response("Etkinlik bulunamadı", { status: 404 });
     const dtStart = parseEventDateForIcs(ev.date_label);
+    if (!dtStart) return new Response("Etkinlik tarihi henüz belli değil.", { status: 404 });
     const uid = `${ev.id}@hayyemarket.com`;
     const nowStamp = new Date().toISOString().replace(/[-:]/g, "").slice(0, 15) + "Z";
     const ics = [
@@ -93,7 +139,7 @@ export async function handlePublicV105Routes(request, env, path, method, jsonFn,
       const topJson = await topRes.json();
       const names = (topJson?.items || []).map((a) => String(a?.name || "").trim()).filter(Boolean);
       if (names.length > 0) {
-        const key = `u:${uid}:event_artists`;
+        const key = uid === 1 ? "event_radar_artists" : `u:${uid}:event_radar_artists`;
         const prevRow = await env.DB.prepare("SELECT val FROM settings WHERE key = ?1").bind(key).first();
         const merged = new Set(
           String(prevRow?.val || "")
@@ -251,6 +297,11 @@ export async function handleAuthedV105Routes(request, env, path, method, activeU
     ).bind(activeUser.id, asset, direction, threshold).run();
     return jsonFn({ ok: true, id: res.meta?.last_row_id });
   }
+  if (path.startsWith("/api/rate-alerts/") && path.endsWith("/rearm") && method === "POST") {
+    const id = Number(path.split("/")[3]);
+    await env.DB.prepare("UPDATE rate_alerts SET triggered = 0 WHERE id = ?1 AND user_id = ?2").bind(id, activeUser.id).run();
+    return jsonFn({ ok: true });
+  }
   if (path.startsWith("/api/rate-alerts/") && method === "DELETE") {
     const id = Number(path.split("/").pop());
     await env.DB.prepare("DELETE FROM rate_alerts WHERE id = ?1 AND user_id = ?2").bind(id, activeUser.id).run();
@@ -270,40 +321,55 @@ export async function handleAuthedV105Routes(request, env, path, method, activeU
 
   // F-11.1: Birleşik Takvim (Abonelikler + Sahne Etkinlikleri + Aktif Halka Arzlar)
   if (path === "/api/calendar/unified" && method === "GET") {
+    const today = istanbulTodayIso();
+    const weekIso = new Date(Date.now() + 3 * 3600_000 + 7 * 86400_000).toISOString().slice(0, 10);
+    const monthIso = new Date(Date.now() + 3 * 3600_000 + 30 * 86400_000).toISOString().slice(0, 10);
     const [subsRes, evRes, ipoRes] = await Promise.all([
       env.DB.prepare("SELECT id, name, amount_try, billing_day, renewal_date, billing_cycle FROM subscriptions WHERE user_id = ?1 AND active = 1").bind(activeUser.id).all(),
-      env.DB.prepare("SELECT id, title, date_label, venue, city, price_label, url FROM webview_events WHERE date_label != 'Yakında' ORDER BY date_label ASC LIMIT 20").all(),
-      env.DB.prepare("SELECT company, symbol, stage, demand_end FROM mk_ipos WHERE stage IN ('talep','spk_onay') LIMIT 10").all(),
+      env.DB.prepare("SELECT id, title, date_label, venue, city, price_label, url FROM webview_events WHERE date_label != 'Yakında' AND date_label >= ?1 ORDER BY date_label ASC LIMIT 25").bind(today).all(),
+      env.DB.prepare("SELECT company, symbol, stage, demand_end FROM mk_ipos WHERE stage IN ('talep','spk','spk_onay') LIMIT 20").all(),
     ]);
     const items = [];
     for (const s of subsRes.results || []) {
+      const sortDate = computeSubNextDueIso(s);
       items.push({
         type: "subscription",
         icon: "📦",
         title: `${s.name} — ${Math.round(Number(s.amount_try || 0))} ₺`,
-        date: s.renewal_date || `Her ayın ${s.billing_day}. günü`,
+        date: sortDate,
+        sort_date: sortDate,
         subtitle: s.billing_cycle === "yearly" ? "Yıllık abonelik" : s.billing_cycle === "quarterly" ? "3 aylık abonelik" : "Aylık abonelik",
       });
     }
     for (const e of evRes.results || []) {
+      const iso = String(e.date_label || "").slice(0, 10);
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(iso) || iso < today) continue;
       items.push({
         type: "event",
         icon: "🎟️",
         title: e.title,
         date: e.date_label,
+        sort_date: iso,
         subtitle: `${e.venue || e.city} · ${e.price_label || ""}`,
         url: e.url,
         ics_url: `/api/events/${encodeURIComponent(e.id)}/ics`,
       });
     }
     for (const ip of ipoRes.results || []) {
+      const iso = parseTrIpoEndDateIso(ip.demand_end);
+      if (!iso || iso < today) continue;
       items.push({
         type: "ipo",
         icon: "🛫",
         title: `Halka Arz: ${ip.symbol || ip.company}`,
-        date: ip.demand_end || ip.stage,
+        date: ip.demand_end || iso,
+        sort_date: iso,
         subtitle: ip.company,
       });
+    }
+    items.sort((a, b) => String(a.sort_date || "9999").localeCompare(String(b.sort_date || "9999")));
+    for (const it of items) {
+      it.group = it.sort_date <= weekIso ? "Bu Hafta" : it.sort_date <= monthIso ? "Bu Ay" : "Sonra";
     }
     return jsonFn({ ok: true, items });
   }
@@ -313,32 +379,41 @@ export async function handleAuthedV105Routes(request, env, path, method, activeU
     const rateRow = await env.DB.prepare("SELECT usd_try FROM rates_cache WHERE id = 1").first().catch(() => null);
     const usd = Number(rateRow?.usd_try || 51);
     const [gpRes, csRes] = await Promise.allSettled([
-      fetch("https://www.gamerpower.com/api/giveaways?type=game&sort-by=popularity", { headers: { "User-Agent": "HayyeMarket/10.5" } }).then((r) => (r.ok ? r.json() : [])),
-      fetch("https://www.cheapshark.com/api/1.0/deals?storeID=1&upperPrice=15&pageSize=12&sortBy=Savings", { headers: { "User-Agent": "HayyeMarket/10.5" } }).then((r) => (r.ok ? r.json() : [])),
+      fetch("https://www.gamerpower.com/api/giveaways?type=game&sort-by=popularity", { headers: { "User-Agent": "HayyeMarket/10.7" } }).then((r) => (r.ok ? r.json() : [])),
+      fetch("https://www.cheapshark.com/api/1.0/deals?storeID=1&upperPrice=15&pageSize=12&sortBy=Savings", { headers: { "User-Agent": "HayyeMarket/10.7" } }).then((r) => (r.ok ? r.json() : [])),
     ]);
     const freebies = (gpRes.status === "fulfilled" && Array.isArray(gpRes.value) ? gpRes.value : []).slice(0, 10).map((g) => ({
       id: `gp-${g.id}`,
       title: g.title,
       platform: g.platforms || "PC",
       worth: g.worth || "Ücretsiz",
+      end_date: g.end_date && g.end_date !== "N/A" ? g.end_date : "",
       price_try: 0,
       discount_pct: 100,
       image_url: g.thumbnail || g.image || "",
       url: g.open_giveaway_url || g.gamerpower_url || "",
       source: "GamerPower (Ücretsiz)",
     }));
-    const steamDeals = (csRes.status === "fulfilled" && Array.isArray(csRes.value) ? csRes.value : []).slice(0, 12).map((d) => ({
+    const rawCs = csRes.status === "fulfilled" && Array.isArray(csRes.value) ? csRes.value : [];
+    const steamDeals = rawCs.slice(0, 12).map((d) => ({
       id: `cs-${d.dealID}`,
       title: d.title,
       platform: "Steam",
       worth: `$${d.normalPrice}`,
+      usd_sale: Number(d.salePrice || 0),
       price_try: Math.round(Number(d.salePrice || 0) * usd),
+      price_note: `ABD fiyatı $${d.salePrice}`,
       discount_pct: Math.round(Number(d.savings || 0)),
       image_url: d.thumb || "",
       url: d.steamAppID ? `https://store.steampowered.com/app/${d.steamAppID}` : `https://www.cheapshark.com/redirect?dealID=${d.dealID}`,
-      source: "Steam / CheapShark",
+      source: "Steam (ABD $)",
     }));
-    return jsonFn({ ok: true, freebies, steam_deals: steamDeals });
+    return jsonFn({
+      ok: true,
+      freebies,
+      steam_deals: steamDeals,
+      steam_note: steamDeals.length === 0 ? "Steam (CheapShark) şu an yanıt vermedi veya geçici kısıtlı." : "Fiyatlar ABD $ bazlıdır; Steam TR bölgesel fiyatı farklı olabilir.",
+    });
   }
 
   // F-1.7: Ürün Kısa Adı (display_name) & F-4.1: Gizli Hediye Ayırma
@@ -367,35 +442,38 @@ export async function handleAuthedV105Routes(request, env, path, method, activeU
   return null;
 }
 
-// K-7.2: TCMB EVDS Canlı TÜFE (TP.FG.J0)
+// K-7.2: TCMB EVDS3 Canlı TÜFE (2025=100: TP.TUKFIY2025.GENEL)
 let cachedEvds = null;
 let cachedEvdsAt = 0;
 export async function fetchTcmbEvdsInflation(env) {
   if (cachedEvds && Date.now() - cachedEvdsAt < 12 * 3600_000) return cachedEvds;
   const apiKey = env?.TCMB_EVDS_API_KEY || "";
-  if (!apiKey) return { live: false, tufe_yoy_pct: 35.0, monthly_pct: 2.5, period: "Varsayılan" };
+  if (!apiKey) return { live: false, tufe_yoy_pct: null, monthly_pct: null, period: "Anahtar yok" };
   try {
     const now = new Date();
     const pad = (n) => String(n).padStart(2, "0");
     const endDate = `${pad(now.getUTCDate())}-${pad(now.getUTCMonth() + 1)}-${now.getUTCFullYear()}`;
     const startYear = now.getUTCFullYear() - 2;
     const startDate = `01-01-${startYear}`;
-    const url = `https://evds2.tcmb.gov.tr/service/evds/series=TP.FG.J0&startDate=${startDate}&endDate=${endDate}&type=json`;
-    const r = await fetch(url, { headers: { key: apiKey, "User-Agent": "HayyeMarket/10.6" } });
+    const url = `https://evds3.tcmb.gov.tr/igmevdsms-dis/series=TP.TUKFIY2025.GENEL&startDate=${startDate}&endDate=${endDate}&type=json`;
+    const r = await fetch(url, { headers: { key: apiKey, "User-Agent": "HayyeMarket/10.7" } });
     if (r.ok) {
       const j = await r.json();
-      const valid = (j?.items || []).filter((x) => Number(x?.TP_FG_J0) > 0);
+      const valid = (j?.items || []).filter((x) => Number(x?.TP_TUKFIY2025_GENEL) > 0);
       if (valid.length >= 13) {
         const latest = valid[valid.length - 1];
         const prevYear = valid[valid.length - 13];
         const prevMonth = valid[valid.length - 2];
-        const yoy = ((Number(latest.TP_FG_J0) - Number(prevYear.TP_FG_J0)) / Number(prevYear.TP_FG_J0)) * 100;
-        const mom = ((Number(latest.TP_FG_J0) - Number(prevMonth.TP_FG_J0)) / Number(prevMonth.TP_FG_J0)) * 100;
+        const latestVal = Number(latest.TP_TUKFIY2025_GENEL);
+        const prevYearVal = Number(prevYear.TP_TUKFIY2025_GENEL);
+        const prevMonthVal = Number(prevMonth.TP_TUKFIY2025_GENEL);
+        const yoy = ((latestVal - prevYearVal) / prevYearVal) * 100;
+        const mom = ((latestVal - prevMonthVal) / prevMonthVal) * 100;
         cachedEvds = {
           live: true,
           tufe_yoy_pct: Number(yoy.toFixed(2)),
           monthly_pct: Number(mom.toFixed(2)),
-          index_value: Number(latest.TP_FG_J0),
+          index_value: latestVal,
           period: String(latest.Tarih || ""),
         };
         cachedEvdsAt = Date.now();
@@ -403,7 +481,7 @@ export async function fetchTcmbEvdsInflation(env) {
       }
     }
   } catch {}
-  return { live: false, tufe_yoy_pct: 35.0, monthly_pct: 2.5, period: "Yedek" };
+  return { live: false, tufe_yoy_pct: null, monthly_pct: null, period: "Veri alınamadı" };
 }
 
 // F-5.3 Cron checker for Gold/USD/EUR threshold alerts
@@ -424,7 +502,7 @@ export async function checkRateAlerts(db, rates, sendUserNtfyFn, env) {
         `💰 ${lbl} Alarmı Tetiklendi!`,
         `${lbl} şu an ${cur.toFixed(2)} ₺ (Hedef: ${a.threshold} ₺ ${dirTxt}).`,
         ["moneybag", "chart_with_upwards_trend"],
-        "target_hit",
+        "rate_alert",
         env
       );
     }

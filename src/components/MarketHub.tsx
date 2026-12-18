@@ -502,9 +502,26 @@ export const MarketHub: React.FC<Props> = ({ onToast }) => {
                 {data?.regime === 'storm' ? '⛈️ Fırtına Rejimi (Al ≥ +45)' : '☀️ Normal Rejim (Al ≥ +35)'}
               </span>
             </div>
-            <div className="text-[11px] font-mono-num" style={{ color: 'var(--muted)' }}>
-              BIST 100: {data?.bist100_close ? Math.round(data.bist100_close).toLocaleString('tr-TR') : '—'} •{' '}
-              {data?.scored_count || 0}/{data?.total_count || 0} hisse puanlı • 20 iş günü ufuk
+            <div className="text-[11px] font-mono-num flex flex-wrap items-center gap-1.5" style={{ color: 'var(--muted)' }}>
+              <span>
+                BIST 100: {data?.bist100_close ? Math.round(data.bist100_close).toLocaleString('tr-TR') : '—'} •{' '}
+                {data?.scored_count || 0}/{data?.total_count || 0} hisse puanlı • 20 iş günü ufuk
+              </span>
+              {data?.latest_signal_date && (() => {
+                const ageDays = Math.floor((Date.now() - Date.parse(`${data.latest_signal_date}T15:30:00Z`)) / 86400_000);
+                const stale = Number.isFinite(ageDays) && ageDays >= 3;
+                return (
+                  <span
+                    className="px-2 py-0.5 rounded-full text-[10px] font-semibold"
+                    style={{
+                      background: stale ? 'rgba(245,158,11,0.2)' : 'var(--surface-2)',
+                      color: stale ? '#FCD34D' : 'var(--muted)',
+                    }}
+                  >
+                    {stale ? `⚠️ Bayat veri · Son kapanış: ${data.latest_signal_date}` : `Son kapanış: ${data.latest_signal_date}`}
+                  </span>
+                );
+              })()}
             </div>
           </div>
         </div>
@@ -598,8 +615,16 @@ export const MarketHub: React.FC<Props> = ({ onToast }) => {
             </span>
           </div>
           {candidates.length === 0 ? (
-            <div className="text-xs py-4 text-center" style={{ color: 'var(--muted)' }}>
-              Şu an tüm koşulları sağlayan yeni aday yok (veya tarama bekleniyor).
+            <div className="text-xs py-4 text-center space-y-1" style={{ color: 'var(--muted)' }}>
+              <div>Şu an tüm koşulları sağlayan yeni aday yok.</div>
+              {data?.candidate_summary && (
+                <div className="text-[11px] font-mono-num">
+                  Al eşiğinde (≥+{data?.buy_threshold || 35}): {data.candidate_summary.buy_count} hisse
+                  {data.candidate_summary.speculative_filtered > 0 ? ` · ${data.candidate_summary.speculative_filtered} spekülatif elendi` : ''}
+                  {data.candidate_summary.already_watched > 0 ? ` · ${data.candidate_summary.already_watched} zaten izlemede` : ''}
+                  {data.candidate_summary.max_score > -900 ? ` · En yüksek puan: ${data.candidate_summary.max_score}` : ''}
+                </div>
+              )}
             </div>
           ) : (
             <div className="space-y-2">

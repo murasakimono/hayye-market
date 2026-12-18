@@ -507,11 +507,39 @@ export default function App() {
   };
 
   useEffect(() => {
+    // ?spotify=ok&count=N veya ?p=<id> deep-link yakala
+    const sp = new URLSearchParams(window.location.search);
+    const spot = sp.get('spotify');
+    if (spot) {
+      if (spot === 'ok') {
+        const cnt = sp.get('count') || '0';
+        notify(`🎵 Spotify'dan ${cnt} sanatçı Sahne radarına eklendi ✓`);
+      } else if (spot !== 'cancel') {
+        notify(`Spotify bağlantısı tamamlanamadı (${spot}).`);
+      }
+      sp.delete('spotify');
+      sp.delete('count');
+      const clean = `${window.location.pathname}${sp.toString() ? `?${sp.toString()}` : ''}`;
+      window.history.replaceState({}, '', clean);
+    }
+    const deepPid = Number(sp.get('p') || 0);
+    if (deepPid > 0) {
+      setSelectedId(deepPid);
+      sp.delete('p');
+      const clean = `${window.location.pathname}${sp.toString() ? `?${sp.toString()}` : ''}`;
+      window.history.replaceState({}, '', clean);
+    }
+
     const onVisible = () => {
       if (document.visibilityState === 'visible') triggerSoftRefresh(false);
     };
     const onFocus = () => triggerSoftRefresh(false);
     const onTouchStart = (e: TouchEvent) => {
+      // N-3: Herhangi bir modal açıkken pull-to-refresh devre dışı
+      if (document.querySelector('.fixed.inset-0')) {
+        pullStartYRef.current = null;
+        return;
+      }
       if (window.scrollY <= 2 && e.touches.length === 1) {
         pullStartYRef.current = e.touches[0].clientY;
       } else {
@@ -550,16 +578,28 @@ export default function App() {
     };
   }, []);
 
-  // Kuyrukta (Brave/PC) bekleyen ürün varsa 4 sn'de bir sessizce yokla, dolunca dur
+  // N-2: Kuyrukta bekleyen ürün varsa ilk 2 dk 4 sn'de bir, sonra 30 sn'de bir yokla; arka planda duraklat
   useEffect(() => {
     const hasPending = products.some(
       (p) => p.last_scrape_status === 'waiting_brave' || p.last_scrape_status === 'waiting_pc'
     );
     if (!hasPending) return;
-    const t = window.setInterval(() => {
-      loadAll().catch(() => {});
-    }, 4000);
-    return () => window.clearInterval(t);
+    let ticks = 0;
+    let timer: number | null = null;
+    const scheduleNext = () => {
+      const delay = ticks < 30 ? 4000 : 30000;
+      timer = window.setTimeout(async () => {
+        if (document.visibilityState === 'visible') {
+          ticks++;
+          await loadAll().catch(() => {});
+        }
+        scheduleNext();
+      }, delay);
+    };
+    scheduleNext();
+    return () => {
+      if (timer != null) window.clearTimeout(timer);
+    };
   }, [products]);
 
   const handleEventVote = async (
@@ -1161,7 +1201,7 @@ export default function App() {
                   {/* Her Şeyi Bulan Akıllı Arama: Kendi Galerinden & Sahne Etkinliklerinden Anında Eşleşmeler */}
                   {query.trim().length >= 2 && (() => {
                     const qLow = query.trim().toLowerCase();
-                    const localProds = products.filter((p) => p.title.toLowerCase().includes(qLow)).slice(0, 3);
+                    const localProds = products.filter((p) => (p.display_name || p.title).toLowerCase().includes(qLow) || p.title.toLowerCase().includes(qLow)).slice(0, 3);
                     const localEvs = events.filter((ev) => ev.title.toLowerCase().includes(qLow) || ev.venue.toLowerCase().includes(qLow)).slice(0, 3);
                     if (localProds.length === 0 && localEvs.length === 0) return null;
                     return (
@@ -1176,7 +1216,7 @@ export default function App() {
                             }}
                             className="w-full text-left px-3 py-1.5 rounded-xl text-xs flex items-center justify-between gap-2 hover:bg-white/5 cursor-pointer"
                           >
-                            <span className="truncate">📦 <strong>Galerinde:</strong> {lp.title}</span>
+                            <span className="truncate">📦 <strong>Galerinde:</strong> {lp.display_name || lp.title}</span>
                             <span className="font-mono-num text-[11px] shrink-0" style={{ color: 'var(--accent)' }}>{fmtPrice(lp.best_new_try)}</span>
                           </button>
                         ))}
@@ -2246,14 +2286,16 @@ export default function App() {
                           >
                             <Zap className="w-3 h-3" /> Bilet Ekranı
                           </button>
-                          <button
-                            onClick={() => api.openExternal(`https://hayyemarket.com/api/events/${encodeURIComponent(ev.id)}/ics`)}
-                            className="py-2 px-2.5 rounded-xl text-[11px] font-semibold cursor-pointer transition"
-                            style={{ background: 'var(--surface-2)', color: 'var(--ink)', border: '1px solid var(--border)' }}
-                            title="Apple Takvim / Google Takvim (.ics)"
-                          >
-                            📅
-                          </button>
+                          {ev.date_label && ev.date_label !== 'Yakında' && (
+                            <button
+                              onClick={() => api.openExternal(`https://hayyemarket.com/api/events/${encodeURIComponent(ev.id)}/ics`)}
+                              className="py-2 px-2.5 rounded-xl text-[11px] font-semibold cursor-pointer transition"
+                              style={{ background: 'var(--surface-2)', color: 'var(--ink)', border: '1px solid var(--border)' }}
+                              title="Apple Takvim / Google Takvim (.ics)"
+                            >
+                              📅
+                            </button>
+                          )}
                           <button
                             onClick={() => handleEventVote(ev.id, 'metehan', ev.vote_metehan, !ev.ticket_bought)}
                             className="py-2 px-3 rounded-xl text-[11px] font-semibold cursor-pointer transition"
@@ -2827,7 +2869,7 @@ export default function App() {
 
                   {/* Card Body */}
                   <div className="p-4 flex-1 flex flex-col gap-3">
-                    <div className="text-sm font-medium line-clamp-2 leading-snug">{p.title}</div>
+                    <div className="text-sm font-medium line-clamp-2 leading-snug">{p.display_name || p.title}</div>
 
                     {p.personal_note && (
                       <div
@@ -3044,22 +3086,22 @@ export default function App() {
               }}
               onClick={(e) => e.stopPropagation()}
             >
-              <div className="px-6 py-4 flex items-center justify-between gap-4" style={{ borderBottom: '1px solid var(--border)' }}>
-                <div className="flex items-center gap-2.5 min-w-0">
-                  <span className="px-3 py-1 rounded-full text-[11px] shrink-0" style={{ background: 'var(--surface-2)' }}>
+              <div className="px-4 sm:px-6 py-3 sm:py-4 flex items-center justify-between gap-2 sm:gap-4" style={{ borderBottom: '1px solid var(--border)' }}>
+                <div className="flex items-center gap-2 min-w-0 flex-1">
+                  <span className="hidden sm:inline-block px-3 py-1 rounded-full text-[11px] shrink-0" style={{ background: 'var(--surface-2)' }}>
                     {selected.folder_name}
                   </span>
-                  <span className="text-sm font-medium truncate">{selected.title}</span>
+                  <span className="text-sm font-semibold truncate">{selected.display_name || selected.title}</span>
                 </div>
-                <div className="flex flex-wrap items-center gap-2">
+                <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
                   <button
                     onClick={() => handleRefresh(selected)}
                     disabled={refreshingId === selected.id}
-                    className="px-3.5 py-1.5 rounded-full text-xs font-medium flex items-center gap-1.5 cursor-pointer"
+                    className="px-2.5 sm:px-3.5 py-1.5 rounded-full text-xs font-medium flex items-center gap-1.5 cursor-pointer"
                     style={{ background: 'var(--surface-2)', border: '1px solid var(--border)' }}
                   >
                     <RefreshCw className={`w-3.5 h-3.5 ${refreshingId === selected.id ? 'animate-spin' : ''}`} />
-                    Tara
+                    <span className="hidden sm:inline">Tara</span>
                   </button>
                   <button
                     onClick={async () => {
@@ -3070,6 +3112,7 @@ export default function App() {
                     }}
                     className="w-8 h-8 rounded-full flex items-center justify-center cursor-pointer"
                     style={{ background: 'rgba(244,63,94,0.14)', color: 'var(--danger)' }}
+                    aria-label="Sil"
                   >
                     <Trash2 className="w-3.5 h-3.5" />
                   </button>
@@ -3077,16 +3120,28 @@ export default function App() {
                     onClick={() => setSelectedId(null)}
                     className="w-8 h-8 rounded-full flex items-center justify-center cursor-pointer"
                     style={{ background: 'var(--surface-2)', color: 'var(--muted)' }}
+                    aria-label="Kapat"
                   >
                     <X className="w-4 h-4" />
                   </button>
                 </div>
               </div>
 
-              <div className="p-6 overflow-y-auto grid grid-cols-1 lg:grid-cols-12 gap-6">
+              <div className="p-4 sm:p-6 overflow-y-auto overscroll-y-contain grid grid-cols-1 lg:grid-cols-12 gap-5 sm:gap-6">
                 {/* Left Column */}
-                <div className="lg:col-span-5 space-y-4">
-                  <div className="aspect-[4/3] rounded-2xl overflow-hidden" style={{ background: 'var(--surface-2)', border: '1px solid var(--border)' }}>
+                <div className="lg:col-span-5 space-y-3.5 sm:space-y-4">
+                  {/* A3: Mobilde ilk ekranda fiyat + mağaza görünür olsun */}
+                  {selected.best_new_try > 0 && (
+                    <div className="lg:hidden px-3.5 py-2.5 rounded-2xl flex items-center justify-between gap-2" style={{ background: 'var(--surface-2)', border: '1px solid var(--border)' }}>
+                      <div className="font-mono-num text-xl font-bold" style={{ color: 'var(--accent)' }}>
+                        {fmtTry(selected.best_new_try)}
+                      </div>
+                      <span className="text-[11px] truncate" style={{ color: 'var(--muted)' }}>
+                        {selected.offers?.[0]?.store_name || selected.folder_name}
+                      </span>
+                    </div>
+                  )}
+                  <div className="aspect-[16/10] sm:aspect-[4/3] rounded-2xl overflow-hidden" style={{ background: 'var(--surface-2)', border: '1px solid var(--border)' }}>
                     {selected.image_url ? (
                       <img src={selected.image_url} alt="" className="w-full h-full object-cover" />
                     ) : (
@@ -3293,7 +3348,11 @@ export default function App() {
                         <button
                           type="button"
                           onClick={async () => {
-                            await api.renameProduct(selected.id, renameDraft);
+                            if (!renameDraft.trim()) {
+                              notify('Kısa ad yaz (silmek için Sıfırla butonunu kullan).');
+                              return;
+                            }
+                            await api.renameProduct(selected.id, renameDraft.trim());
                             setRenameDraft('');
                             await loadAll();
                             notify('Kısa ad kaydedildi ✓');
@@ -3303,6 +3362,21 @@ export default function App() {
                         >
                           Adlandır
                         </button>
+                        {selected.display_name && (
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              await api.renameProduct(selected.id, '');
+                              setRenameDraft('');
+                              await loadAll();
+                              notify('Orijinal ürün adına dönüldü ✓');
+                            }}
+                            className="px-2.5 py-1.5 rounded-xl text-[11px] cursor-pointer"
+                            style={{ background: 'var(--surface-2)', border: '1px solid var(--border)', color: 'var(--muted)' }}
+                          >
+                            Sıfırla
+                          </button>
+                        )}
                       </div>
                       {Number(selected.workspace_id || 1) !== Number(currentUser.id) && (
                         <button
@@ -3536,7 +3610,7 @@ export default function App() {
                             )}
                           </div>
                           <div className="text-xs mt-1.5 font-mono-num" style={{ color: 'var(--ink)' }}>
-                            {fmtUsd(usdVal)} • {goldGr.toFixed(2)} gr Altın • 6 Taksit Bugünkü Değer (enflasyonlu): <strong>{fmtTry(effective6m)}</strong>
+                            {fmtUsd(usdVal)} • {goldGr.toFixed(2)} gr Altın • Peşin fiyatına 6 taksit olursa bugünkü değeri: <strong>{fmtTry(effective6m)}</strong>
                           </div>
                         </div>
                         <div className="text-[11px]" style={{ color: 'var(--muted)' }}>
