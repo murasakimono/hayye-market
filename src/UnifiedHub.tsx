@@ -1,12 +1,12 @@
 import React, { useEffect, useState } from 'react';
-import { Bell, Calendar, Copy, ExternalLink, Gamepad2, Ruler, Smartphone, Trash2, Wallet, X } from 'lucide-react';
+import { Bell, Calendar, Check, Copy, ExternalLink, Gamepad2, RefreshCw, Ruler, ShoppingCart, Smartphone, Trash2, Wallet, X } from 'lucide-react';
 import { api } from './api';
 
 interface Props {
   folders: Array<{ id: number; name: string }>;
   onClose: () => void;
   onToast: (msg: string) => void;
-  initialTab?: 'calendar' | 'alerts' | 'games' | 'budgets' | 'profile' | 'shortcut';
+  initialTab?: 'calendar' | 'alerts' | 'grocery' | 'games' | 'budgets' | 'profile' | 'shortcut';
 }
 
 export const UnifiedHub: React.FC<Props> = ({ folders, onClose, onToast, initialTab = 'calendar' }) => {
@@ -20,6 +20,16 @@ export const UnifiedHub: React.FC<Props> = ({ folders, onClose, onToast, initial
   const [bTarget, setBTarget] = useState('');
   const [bFolder, setBFolder] = useState<string>('');
   const [sizeProf, setSizeProf] = useState({ top_size: '', bottom_size: '', shoe_size: '' });
+  const [storeSizes, setStoreSizes] = useState<Array<{ id: number; store_host: string; category: string; size_label: string; fit_note: string }>>([]);
+  const [ssHost, setSsHost] = useState('');
+  const [ssCat, setSsCat] = useState<'top' | 'bottom' | 'shoe'>('top');
+  const [ssSize, setSsSize] = useState('');
+  const [ssNote, setSsNote] = useState('');
+  const [groceryItems, setGroceryItems] = useState<any[]>([]);
+  const [grocerySummary, setGrocerySummary] = useState<{ active_count: number; split_total_try: number; single_markets: any[] }>({ active_count: 0, split_total_try: 0, single_markets: [] });
+  const [gQuery, setGQuery] = useState('');
+  const [gQty, setGQty] = useState('1');
+  const [gBusy, setGBusy] = useState(false);
   const [rateAlerts, setRateAlerts] = useState<any[]>([]);
   const [raAsset, setRaAsset] = useState<'GOLD' | 'USD' | 'EUR'>('GOLD');
   const [raDir, setRaDir] = useState<'below' | 'above'>('below');
@@ -39,6 +49,10 @@ export const UnifiedHub: React.FC<Props> = ({ folders, onClose, onToast, initial
       } else if (t === 'alerts') {
         const r = await api.getNotificationCenter();
         setNotifs(r.items || []);
+      } else if (t === 'grocery') {
+        const r = await api.getGroceryList();
+        setGroceryItems(r.items || []);
+        setGrocerySummary(r.summary || { active_count: 0, split_total_try: 0, single_markets: [] });
       } else if (t === 'games') {
         const r = await api.getGameDeals();
         setFreebies(r.freebies || []);
@@ -48,12 +62,14 @@ export const UnifiedHub: React.FC<Props> = ({ folders, onClose, onToast, initial
         const r = await api.getSharedBudgets();
         setBudgets(r.budgets || []);
       } else if (t === 'profile') {
-        const [sp, ra, ev] = await Promise.all([
+        const [sp, ss, ra, ev] = await Promise.all([
           api.getSizeProfile(),
+          api.getStoreSizes().catch(() => ({ ok: true, items: [] })),
           api.getRateAlerts(),
           api.getEvdsInflation().catch(() => null),
         ]);
         setSizeProf(sp.profile || { top_size: '', bottom_size: '', shoe_size: '' });
+        setStoreSizes(ss.items || []);
         setRateAlerts(ra.alerts || []);
         if (ev) setEvds(ev);
       } else if (t === 'shortcut') {
@@ -74,6 +90,7 @@ export const UnifiedHub: React.FC<Props> = ({ folders, onClose, onToast, initial
   const tabs = [
     { id: 'calendar', label: 'Takvim', icon: Calendar },
     { id: 'alerts', label: 'Bildirimler', icon: Bell },
+    { id: 'grocery', label: 'Market', icon: ShoppingCart },
     { id: 'games', label: 'Oyunlar', icon: Gamepad2 },
     { id: 'budgets', label: 'Bütçe', icon: Wallet },
     { id: 'profile', label: 'Beden & Kur', icon: Ruler },
@@ -242,6 +259,160 @@ export const UnifiedHub: React.FC<Props> = ({ folders, onClose, onToast, initial
             </div>
           )}
 
+          {/* 2b. N12 Ev Market Sepeti (marketfiyati.org.tr · Hayye & BeGod ortak motor) */}
+          {!loading && tab === 'grocery' && (
+            <div className="space-y-4">
+              <form
+                onSubmit={async (e) => {
+                  e.preventDefault();
+                  if (!gQuery.trim()) return;
+                  setGBusy(true);
+                  try {
+                    const r = await api.addGroceryItem({ query: gQuery.trim(), quantity: Number(gQty) || 1 });
+                    setGQuery('');
+                    setGQty('1');
+                    onToast(r.best_price_try > 0 ? `✓ ${r.best_market}: ${r.best_price_try} ₺ bulundu` : 'Listeye eklendi ✓');
+                    await loadTab('grocery');
+                  } finally {
+                    setGBusy(false);
+                  }
+                }}
+                className="flex flex-wrap gap-2"
+              >
+                <input
+                  value={gQuery}
+                  onChange={(e) => setGQuery(e.target.value)}
+                  placeholder="Ürün ekle (ör. süt 1l, 30lu yumurta, tavuk göğüs)..."
+                  className="flex-1 min-w-[180px] px-3 py-2 rounded-xl text-xs"
+                  style={{ background: 'var(--surface-2)', border: '1px solid var(--border)' }}
+                  required
+                />
+                <input
+                  value={gQty}
+                  onChange={(e) => setGQty(e.target.value)}
+                  type="number"
+                  step="0.5"
+                  min="0.5"
+                  className="w-16 px-2.5 py-2 rounded-xl text-xs font-mono-num"
+                  style={{ background: 'var(--surface-2)', border: '1px solid var(--border)' }}
+                />
+                <button
+                  type="submit"
+                  disabled={gBusy}
+                  className="px-4 py-2 rounded-xl text-xs font-bold cursor-pointer disabled:opacity-50"
+                  style={{ background: 'var(--accent)', color: 'var(--accent-ink)' }}
+                >
+                  {gBusy ? 'Aranıyor...' : '+ Sepete Ekle'}
+                </button>
+                <button
+                  type="button"
+                  disabled={gBusy}
+                  onClick={async () => {
+                    setGBusy(true);
+                    try {
+                      const r = await api.refreshGroceryAll();
+                      onToast(`✓ ${r.updated} ürün marketfiyati.org.tr'den güncellendi`);
+                      await loadTab('grocery');
+                    } finally {
+                      setGBusy(false);
+                    }
+                  }}
+                  className="px-3 py-2 rounded-xl text-xs font-semibold flex items-center gap-1 cursor-pointer"
+                  style={{ background: 'var(--surface-2)', border: '1px solid var(--border)' }}
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${gBusy ? 'animate-spin' : ''}`} />
+                  Güncelle
+                </button>
+              </form>
+
+              {grocerySummary.active_count > 0 && (
+                <div className="p-3.5 rounded-2xl space-y-2" style={{ background: 'color-mix(in srgb, var(--accent) 10%, var(--surface-2))', border: '1px solid color-mix(in srgb, var(--accent) 30%, transparent)' }}>
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                    <span className="font-bold">🛒 Ev Market Sepeti ({grocerySummary.active_count} ürün · BİM/A101/ŞOK/Migros/Carrefour)</span>
+                    <span className="font-mono-num font-bold text-sm" style={{ color: 'var(--accent)' }}>
+                      En Ucuz Bölünmüş: {grocerySummary.split_total_try.toLocaleString('tr-TR')} ₺
+                    </span>
+                  </div>
+                  {grocerySummary.single_markets.length > 0 && (
+                    <div className="flex flex-wrap gap-1.5 text-[10.5px] font-mono-num">
+                      {grocerySummary.single_markets.map((m) => (
+                        <span key={m.market} className="px-2 py-0.5 rounded-full" style={{ background: 'var(--bg)', border: '1px solid var(--border)' }}>
+                          {m.market}: <strong>{m.total.toLocaleString('tr-TR')} ₺</strong> ({m.covered}/{m.total_items})
+                        </span>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              <div className="space-y-2">
+                {groceryItems.length === 0 ? (
+                  <div className="text-xs text-center py-8" style={{ color: 'var(--muted)' }}>
+                    Ortak ev market sepeti boş. Yukarıdan ürün ekle; BİM, A101, ŞOK, Migros ve CarrefourSA canlı fiyatları otomatik çekilsin!
+                  </div>
+                ) : (
+                  groceryItems.map((it) => (
+                    <div
+                      key={it.id}
+                      className={`p-3 rounded-2xl flex items-start justify-between gap-3 ${it.checked ? 'opacity-50' : ''}`}
+                      style={{ background: 'var(--surface-2)', border: '1px solid var(--border)' }}
+                    >
+                      <div className="flex items-start gap-2.5 min-w-0 flex-1">
+                        <button
+                          onClick={async () => {
+                            await api.updateGroceryItem(it.id, { checked: !it.checked });
+                            await loadTab('grocery');
+                          }}
+                          className="mt-0.5 w-5 h-5 rounded-md flex items-center justify-center shrink-0 cursor-pointer"
+                          style={{
+                            background: it.checked ? 'var(--accent)' : 'var(--bg)',
+                            color: it.checked ? 'var(--accent-ink)' : 'transparent',
+                            border: '1px solid var(--border)',
+                          }}
+                        >
+                          <Check className="w-3.5 h-3.5" />
+                        </button>
+                        <div className="min-w-0 flex-1">
+                          <div className={`text-xs font-semibold ${it.checked ? 'line-through' : ''}`}>
+                            {it.query} <span className="font-mono-num" style={{ color: 'var(--muted)' }}>×{it.quantity}</span>
+                          </div>
+                          {it.best_title && (
+                            <div className="text-[10.5px] truncate" style={{ color: 'var(--muted)' }}>{it.best_title}</div>
+                          )}
+                          {Array.isArray(it.markets) && it.markets.length > 0 && (
+                            <div className="flex flex-wrap gap-1 mt-1">
+                              {it.markets.slice(0, 4).map((m: any, idx: number) => (
+                                <span
+                                  key={m.market}
+                                  className="px-2 py-0.5 rounded-full text-[10px] font-mono-num"
+                                  style={{
+                                    background: idx === 0 ? 'color-mix(in srgb, var(--accent) 20%, transparent)' : 'var(--bg)',
+                                    color: idx === 0 ? 'var(--accent)' : 'var(--muted)',
+                                  }}
+                                >
+                                  {m.market} {m.price_try} ₺
+                                </span>
+                              ))}
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                      <button
+                        onClick={async () => {
+                          await api.deleteGroceryItem(it.id);
+                          await loadTab('grocery');
+                        }}
+                        className="text-rose-400 p-1 cursor-pointer shrink-0"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  ))
+                )}
+              </div>
+            </div>
+          )}
+
           {/* 3. Canlı Oyun Fırsatları (GamerPower + CheapShark) */}
           {!loading && tab === 'games' && (
             <div className="space-y-4">
@@ -401,6 +572,47 @@ export const UnifiedHub: React.FC<Props> = ({ folders, onClose, onToast, initial
                 >
                   Profili Kaydet
                 </button>
+              </div>
+
+              {/* N1: Mağaza Bazlı Beden Profili */}
+              <div className="p-4 rounded-2xl space-y-3" style={{ background: 'var(--surface-2)', border: '1px solid var(--border)' }}>
+                <div className="text-xs font-bold">🏷️ Mağaza Bazlı Beden Profilim (Genel bedenden öncelikli çalışır)</div>
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                  <input value={ssHost} onChange={(e) => setSsHost(e.target.value)} placeholder="Mağaza (zara.com)" className="px-3 py-2 rounded-xl text-xs" style={{ background: 'var(--bg)', border: '1px solid var(--border)' }} />
+                  <select value={ssCat} onChange={(e) => setSsCat(e.target.value as any)} className="px-3 py-2 rounded-xl text-xs" style={{ background: 'var(--bg)', border: '1px solid var(--border)' }}>
+                    <option value="top">Üst Giyim</option>
+                    <option value="bottom">Alt Giyim</option>
+                    <option value="shoe">Ayakkabı</option>
+                  </select>
+                  <input value={ssSize} onChange={(e) => setSsSize(e.target.value)} placeholder="Beden (M / 38 / 43)" className="px-3 py-2 rounded-xl text-xs" style={{ background: 'var(--bg)', border: '1px solid var(--border)' }} />
+                  <input value={ssNote} onChange={(e) => setSsNote(e.target.value)} placeholder="Kalıp notu (Dar kalıp)" className="px-3 py-2 rounded-xl text-xs" style={{ background: 'var(--bg)', border: '1px solid var(--border)' }} />
+                </div>
+                <button
+                  onClick={async () => {
+                    if (!ssHost.trim() || !ssSize.trim()) return;
+                    await api.saveStoreSize({ store_host: ssHost.trim(), category: ssCat, size_label: ssSize.trim(), fit_note: ssNote.trim() });
+                    setSsHost(''); setSsSize(''); setSsNote('');
+                    onToast('Mağaza bedeni kaydedildi ✓');
+                    await loadTab('profile');
+                  }}
+                  className="px-4 py-1.5 rounded-xl text-xs font-bold cursor-pointer"
+                  style={{ background: 'var(--accent)', color: 'var(--accent-ink)' }}
+                >
+                  + Mağaza Bedeni Ekle
+                </button>
+                {storeSizes.length > 0 && (
+                  <div className="space-y-1.5">
+                    {storeSizes.map((s) => (
+                      <div key={s.id} className="px-3 py-2 rounded-xl flex items-center justify-between gap-2 text-xs" style={{ background: 'var(--bg)' }}>
+                        <span>
+                          <strong>{s.store_host}</strong> ({s.category === 'top' ? 'Üst' : s.category === 'bottom' ? 'Alt' : 'Ayakkabı'}) → <strong style={{ color: 'var(--accent)' }}>{s.size_label}</strong>
+                          {s.fit_note ? <span style={{ color: 'var(--muted)' }}> · {s.fit_note}</span> : null}
+                        </span>
+                        <button onClick={async () => { await api.deleteStoreSize(s.id); await loadTab('profile'); }} className="text-rose-400 cursor-pointer"><Trash2 className="w-3.5 h-3.5" /></button>
+                      </div>
+                    ))}
+                  </div>
+                )}
               </div>
 
               <div className="p-4 rounded-2xl space-y-3" style={{ background: 'var(--surface-2)', border: '1px solid var(--border)' }}>

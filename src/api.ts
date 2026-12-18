@@ -714,4 +714,24 @@ export const api = {
   exportBackupJson: () => httpJson<any>('/api/backup/export'),
   getSpotifyAuthUrl: () => httpJson<{ ok: boolean; auth_url: string }>('/api/spotify/auth-url'),
   getEvdsInflation: () => httpJson<{ ok: boolean; live: boolean; tufe_yoy_pct: number | null; monthly_pct: number | null; period: string }>('/api/evds/inflation'),
+
+  // v10.8.0 Faz B: N1 Mağaza Bazlı Beden, N12 Ev Market Sepeti (marketfiyati.org.tr), N6 Şikayetvar Karnesi
+  getStoreSizes: () => httpJson<{ ok: boolean; items: Array<{ id: number; store_host: string; category: string; size_label: string; fit_note: string }> }>('/api/profile/store-sizes'),
+  saveStoreSize: (p: { store_host: string; category: 'top' | 'bottom' | 'shoe'; size_label: string; fit_note?: string }) =>
+    httpJson<{ ok: boolean }>('/api/profile/store-sizes', { method: 'POST', body: JSON.stringify(p) }),
+  deleteStoreSize: (id: number) => httpJson<{ ok: boolean }>(`/api/profile/store-sizes/${id}`, { method: 'DELETE' }),
+
+  getGroceryList: () => httpJson<{ ok: boolean; items: any[]; summary: { active_count: number; split_total_try: number; single_markets: Array<{ market: string; total: number; covered: number; total_items: number }> } }>('/api/grocery/list'),
+  addGroceryItem: (p: { query: string; quantity?: number; unit?: string }) =>
+    httpJson<{ ok: boolean; id: number; best_market: string; best_price_try: number }>('/api/grocery/list', { method: 'POST', body: JSON.stringify(p) }),
+  updateGroceryItem: (id: number, p: { checked?: boolean; quantity?: number }) =>
+    httpJson<{ ok: boolean }>(`/api/grocery/list/${id}`, { method: 'PATCH', body: JSON.stringify(p) }),
+  deleteGroceryItem: (id: number) => httpJson<{ ok: boolean }>(`/api/grocery/list/${id}`, { method: 'DELETE' }),
+  refreshGroceryAll: () => httpJson<{ ok: boolean; updated: number }>('/api/grocery/refresh-all', { method: 'POST' }),
+  searchGroceryLive: (query: string) => httpJson<{ ok: boolean; markets: any[]; items: any[] }>('/api/grocery/search', { method: 'POST', body: JSON.stringify({ query }) }),
+
+  getStoreComplaint: (host: string) =>
+    httpJson<{ ok: boolean; complaint: { store_host: string; brand_name: string; score: number | null; complaint_count: number; solved_pct: number | null; url: string } | null }>(
+      `/api/store-complaints?host=${encodeURIComponent(host)}`
+    ),
 };

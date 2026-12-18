@@ -17,8 +17,9 @@ import { generateMorningBrief, evaluateMatureOutcomes, maybeAutoTuneWeights } fr
 import { detectStockFromHtml, detectProductCategory, searchCategoryStores, isStrictProductMatch } from "./store_matcher.js";
 import { extractPlatformSizesAndColors, handleBoutiquesRoute } from "./boutiques.js";
 import { handlePublicV105Routes, handleAuthedV105Routes, checkRateAlerts } from "./v10_5.js";
+import { handleAuthedV108Routes, resolveStoreWatchSize } from "./v10_8.js";
 
-const VERSION = "10.7.0";
+const VERSION = "10.8.0";
 
 // #2.3 D1 tabanlı başarısız giriş deneme sınırı (sadece yanlış şifre sayılır, doğru girişte sıfırlanır)
 async function isLoginBlocked(db, ip) {
@@ -1482,21 +1483,11 @@ async function upsertProduct(db, data, env = null) {
     } else {
       await db.prepare("UPDATE products SET low_stock_since = NULL WHERE id = ?1").bind(pid).run().catch(() => null);
     }
-    // F-4.11 + N-6: Yeni giyim/ayakkabı ürününde kişisel beden profilinden otomatik watch_size ata (\bbot\b)
+    // F-4.11 + N-6 + N1: Yeni giyim/ayakkabı ürününde önce Mağaza Bazlı Beden Profili, yoksa genel beden profili
     if (!existing?.id) {
       try {
-        const sp = await db.prepare("SELECT top_size, bottom_size, shoe_size FROM user_size_profile WHERE user_id = ?1").bind(workspace_id).first();
-        if (sp) {
-          const lowT = `${cleanTitle} ${primary_url}`.toLowerCase();
-          const autoSz = /ayakkabı|sneaker|\bbot\b|loafer|nike|adidas|lntstep|wunder/.test(lowT)
-            ? sp.shoe_size
-            : /pantolon|jean|şort|etek|eşofman altı/.test(lowT)
-            ? sp.bottom_size
-            : /tişört|tshirt|kazak|hoodie|sweat|gömlek|ceket|mont|bluz|hırka/.test(lowT)
-            ? sp.top_size
-            : "";
-          if (autoSz) await db.prepare("UPDATE products SET watch_size = ?1 WHERE id = ?2 AND (watch_size IS NULL OR watch_size = '')").bind(autoSz, pid).run();
-        }
+        const autoSz = await resolveStoreWatchSize(db, workspace_id, cleanTitle, primary_url);
+        if (autoSz) await db.prepare("UPDATE products SET watch_size = ?1 WHERE id = ?2 AND (watch_size IS NULL OR watch_size = '')").bind(autoSz, pid).run();
       } catch {}
     }
     // Y1 + N-12: Tek birleşik bildirim hattı + gönderim başarılıysa alert_state yaz
@@ -1996,6 +1987,8 @@ export default {
         }
         const v105Res = await handleAuthedV105Routes(request, env, path, method, activeUser, visibleWs, json);
         if (v105Res) return v105Res;
+        const v108Res = await handleAuthedV108Routes(request, env, path, method, activeUser, visibleWs, json);
+        if (v108Res) return v108Res;
 
         // F-8.7 & F-9.3 + Z11: Tam Yerel JSON Yedek Dışa Aktarımı (gizli hediye bilgisi sızmaz, partner ürünleri ayrılır)
         if (method === "GET" && path === "/api/backup/export") {

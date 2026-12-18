@@ -435,6 +435,19 @@ export default function App() {
         foreign_eur_price: selected.foreign_eur_price ? String(selected.foreign_eur_price) : '',
       });
       extractAmbientColor(selected.image_url, selected.title).then(setModalAmbientGlow);
+      // v10.8.0 Faz B: N6 Şikayetvar Karnesi + N1 Mağaza Bazlı Beden eşleşmesi
+      setStoreComplaint(null);
+      setMatchedStoreSize(null);
+      try {
+        const host = selected.primary_url ? new URL(selected.primary_url).hostname.replace(/^www\./, '').replace(/^m\./, '') : '';
+        if (host) {
+          api.getStoreComplaint(host).then((r) => setStoreComplaint(r.complaint || null)).catch(() => {});
+          api.getStoreSizes().then((r) => {
+            const hit = (r.items || []).find((x) => x.store_host === host || host.endsWith(x.store_host));
+            if (hit) setMatchedStoreSize(hit);
+          }).catch(() => {});
+        }
+      } catch {}
     }
   }, [selected?.id]);
 
@@ -713,6 +726,8 @@ export default function App() {
   const [stageVisibleCount, setStageVisibleCount] = useState(20);
   const [showUnifiedHub, setShowUnifiedHub] = useState(false);
   const [renameDraft, setRenameDraft] = useState('');
+  const [storeComplaint, setStoreComplaint] = useState<{ brand_name: string; score: number | null; complaint_count: number; solved_pct: number | null; url: string } | null>(null);
+  const [matchedStoreSize, setMatchedStoreSize] = useState<{ store_host: string; size_label: string; fit_note: string } | null>(null);
   const [manualRefreshing, setManualRefreshing] = useState(false);
   const [pullDist, setPullDist] = useState(0);
   const lastAutoRefreshRef = useRef(0);
@@ -3201,18 +3216,46 @@ export default function App() {
                     const firstGr = firstPt && firstPt.price_try > 0 ? firstPt.price_try / goldNow : null;
                     const diffPct = firstGr ? Math.round(((nowGr - firstGr) / firstGr) * 100) : null;
                     return (
-                      <div className="p-3 rounded-2xl text-[11px] flex flex-wrap items-center justify-between gap-2" style={{ background: 'var(--surface-2)', border: '1px solid var(--border)' }}>
-                        <span>
-                          💰 Altın karşılığı: <strong className="font-mono-num" style={{ color: 'var(--accent)' }}>{nowGr.toFixed(2)} gr</strong>
-                          {' '}• <span className="font-mono-num">{(selected.best_new_try / 200).toFixed(1)} 🥙</span>
-                        </span>
-                        {diffPct !== null && diffPct !== 0 && (
-                          <span
-                            className="font-mono-num font-bold"
-                            style={{ color: diffPct < 0 ? '#10B981' : '#F43F5E' }}
-                          >
-                            İlk takibe göre {diffPct < 0 ? `%${Math.abs(diffPct)} ucuzladı` : `%${diffPct} arttı`}
+                      <div className="space-y-2">
+                        <div className="p-3 rounded-2xl text-[11px] flex flex-wrap items-center justify-between gap-2" style={{ background: 'var(--surface-2)', border: '1px solid var(--border)' }}>
+                          <span>
+                            💰 Altın karşılığı: <strong className="font-mono-num" style={{ color: 'var(--accent)' }}>{nowGr.toFixed(2)} gr</strong>
+                            {' '}• <span className="font-mono-num">{(selected.best_new_try / 200).toFixed(1)} 🥙</span>
                           </span>
+                          {diffPct !== null && diffPct !== 0 && (
+                            <span
+                              className="font-mono-num font-bold"
+                              style={{ color: diffPct < 0 ? '#10B981' : '#F43F5E' }}
+                            >
+                              İlk takibe göre {diffPct < 0 ? `%${Math.abs(diffPct)} ucuzladı` : `%${diffPct} arttı`}
+                            </span>
+                          )}
+                        </div>
+                        {(storeComplaint || matchedStoreSize) && (
+                          <div className="flex flex-wrap gap-1.5 text-[10.5px]">
+                            {matchedStoreSize && (
+                              <span
+                                className="px-2.5 py-1 rounded-full font-semibold"
+                                style={{ background: 'color-mix(in srgb, var(--accent) 16%, transparent)', color: 'var(--accent)', border: '1px solid color-mix(in srgb, var(--accent) 35%, transparent)' }}
+                              >
+                                🏷️ {matchedStoreSize.store_host} bedenin: <strong>{matchedStoreSize.size_label}</strong>
+                                {matchedStoreSize.fit_note ? ` (${matchedStoreSize.fit_note})` : ''}
+                              </span>
+                            )}
+                            {storeComplaint && (
+                              <button
+                                type="button"
+                                onClick={() => api.openExternal(storeComplaint.url)}
+                                className="px-2.5 py-1 rounded-full font-semibold cursor-pointer"
+                                style={{ background: 'var(--surface-2)', border: '1px solid var(--border)', color: 'var(--ink)' }}
+                                title="Şikayetvar marka karnesini aç"
+                              >
+                                ⚖️ Şikayetvar ({storeComplaint.brand_name}):{' '}
+                                {storeComplaint.score != null ? `⭐ ${storeComplaint.score}/5` : 'İncele ↗'}
+                                {storeComplaint.solved_pct != null ? ` · %${storeComplaint.solved_pct} çözüm` : ''}
+                              </button>
+                            )}
+                          </div>
                         )}
                       </div>
                     );
