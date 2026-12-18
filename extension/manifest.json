@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Hayye Market",
-  "version": "10.3.0",
+  "version": "10.6.0",
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAtttuvtHvuRrDAmrFoJUP5/SGDDgch7gFOXjMrMC0iFF2pLBwWjefe5eBe6ZRcWZWs/UkF0EzQSRA6tUudWa/E+/nUoPaUfH+Tg8bjGF/1Z1DgPMFezjwc2EVD5k0AAj9sAC+1gVW9NztPcsdcLw8iYhjfbIFluSXRUVhc1pVu1lCyekFOebwMLyQTQCu/E9npOaAxYTAj1lFN0DlcHQNp3XaKCgv76mnDkkeZ3HAiiHExFdnR6jKZzAMfnCW0zBIa4BdTWBQ4Tf71ZDgCnZPIh4tcDMzS1Bh414jjmJwYCqr/9kmYm+/UJah8WcmHQBAOezQIh7LRUavQRY95RDNcwIDAQAB",
   "description": "75+ Türkiye mağazası ve rastgele butiklerde aktif arka plan kazıyıcı, kalıcı Yan Panel, Görsel Fiyat Seçici, 2. El Sniper ve canlı bulut senkronu.",
   "icons": {
@@ -45,6 +45,7 @@
         "https://*.mango.com/*", "https://*.hm.com/*", "https://*.flawwears.com/*",
         "https://*.weswearshop.com/*", "https://*.voidtr.com/*", "https://*.lowera.co/*",
         "https://*.itsbasic.com/*", "https://*.hiccup.com/*", "https://*.wraithesports.com/*",
+        "https://*.red-grow.com/*",
         "https://*.hypetr.com/*", "https://*.36clo.com/*", "https://*.nike.com/*",
         "https://*.adidas.com.tr/*", "https://*.puma.com/*", "https://*.newbalance.com.tr/*",
         "https://*.superstep.com.tr/*", "https://*.sneaksup.com/*", "https://*.fashfed.com/*",

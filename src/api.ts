@@ -706,4 +706,5 @@ export const api = {
     }),
   toggleGiftReserve: (productId: number) =>
     httpJson<{ ok: boolean; reserved: boolean }>(`/api/products/${productId}/gift-reserve`, { method: 'POST' }),
+  exportBackupJson: () => httpJson<any>('/api/backup/export'),
 };

@@ -18,7 +18,7 @@ import { detectStockFromHtml, detectProductCategory, searchCategoryStores, isStr
 import { extractPlatformSizesAndColors, handleBoutiquesRoute } from "./boutiques.js";
 import { handlePublicV105Routes, handleAuthedV105Routes, checkRateAlerts } from "./v10_5.js";
 
-const VERSION = "10.5.0";
+const VERSION = "10.6.0";
 
 // #2.3 D1 tabanlı başarısız giriş deneme sınırı (sadece yanlış şifre sayılır, doğru girişte sıfırlanır)
 async function isLoginBlocked(db, ip) {
@@ -1896,6 +1896,28 @@ export default {
         }
         const v105Res = await handleAuthedV105Routes(request, env, path, method, activeUser, visibleWs, json);
         if (v105Res) return v105Res;
+
+        // F-8.7 & F-9.3: Tam Yerel JSON Yedek Dışa Aktarımı
+        if (method === "GET" && path === "/api/backup/export") {
+          const ph = visibleWs.map((_, i) => `?${i + 1}`).join(",");
+          const [prods, subs, budgets, alerts, custBoutiques] = await Promise.all([
+            env.DB.prepare(`SELECT * FROM products WHERE workspace_id IN (${ph}) ORDER BY id DESC`).bind(...visibleWs).all(),
+            env.DB.prepare("SELECT * FROM subscriptions WHERE user_id = ?1").bind(activeUser.id).all(),
+            env.DB.prepare(`SELECT * FROM shared_budgets WHERE workspace_id IN (${ph})`).bind(...visibleWs).all(),
+            env.DB.prepare("SELECT * FROM rate_alerts WHERE user_id = ?1").bind(activeUser.id).all(),
+            env.DB.prepare("SELECT * FROM boutiques WHERE user_id = ?1").bind(activeUser.id).all(),
+          ]);
+          return json({
+            exported_at: new Date().toISOString(),
+            version: VERSION,
+            user: activeUser.username,
+            products: prods.results || [],
+            subscriptions: subs.results || [],
+            budgets: budgets.results || [],
+            rate_alerts: alerts.results || [],
+            custom_boutiques: custBoutiques.results || [],
+          });
+        }
         // Y4: Asenkron mağaza arama / PC iş durumu sorgusu (GET /api/jobs/:id)
         if (method === "GET" && path.startsWith("/api/jobs/")) {
           const jid = Number(path.split("/").pop());

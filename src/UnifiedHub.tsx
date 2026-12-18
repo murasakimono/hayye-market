@@ -325,17 +325,38 @@ export const UnifiedHub: React.FC<Props> = ({ folders, onClose, onToast, initial
                   JSON Gövde: {`{"url": "<Kestirme Girişi>"}`}
                 </div>
               </div>
-              <button
-                onClick={async () => {
-                  const r = await api.rotateShortcutKey();
-                  setShortcut({ api_key: r.api_key, endpoint: r.endpoint });
-                  onToast('Kestirme anahtarı yenilendi ✓');
-                }}
-                className="px-3.5 py-1.5 rounded-xl text-xs font-semibold cursor-pointer"
-                style={{ background: 'var(--bg)', border: '1px solid var(--border)' }}
-              >
-                Anahtarı Yenile
-              </button>
+              <div className="flex flex-wrap gap-2">
+                <button
+                  onClick={async () => {
+                    const r = await api.rotateShortcutKey();
+                    setShortcut({ api_key: r.api_key, endpoint: r.endpoint });
+                    onToast('Kestirme anahtarı yenilendi ✓');
+                  }}
+                  className="px-3.5 py-1.5 rounded-xl text-xs font-semibold cursor-pointer"
+                  style={{ background: 'var(--bg)', border: '1px solid var(--border)' }}
+                >
+                  Anahtarı Yenile
+                </button>
+                <button
+                  onClick={async () => {
+                    try {
+                      const data = await api.exportBackupJson();
+                      const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
+                      const a = document.createElement('a');
+                      a.href = URL.createObjectURL(blob);
+                      a.download = `hayye-yedek-${new Date().toISOString().slice(0, 10)}.json`;
+                      a.click();
+                      onToast('Yerel JSON yedeği indirildi ✓');
+                    } catch {
+                      onToast('Yedek indirilemedi.');
+                    }
+                  }}
+                  className="px-3.5 py-1.5 rounded-xl text-xs font-bold cursor-pointer"
+                  style={{ background: 'var(--accent)', color: 'var(--accent-ink)' }}
+                >
+                  💾 Yerel Yedek İndir (JSON)
+                </button>
+              </div>
             </div>
           )}
         </div>

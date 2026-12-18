@@ -58,6 +58,46 @@ chrome.sidePanel
   .setPanelBehavior({ openPanelOnActionClick: true })
   .catch(() => {});
 
+// F-8.3: Sekmedeki URL Hayye'de takipteyse eklenti simgesinde yeşil "✓" rozeti göster
+let trackedUrlsCache = new Set();
+let trackedCacheAt = 0;
+async function updateTabBadge(tabId, urlStr) {
+  if (!urlStr || !urlStr.startsWith("http")) {
+    chrome.action.setBadgeText({ tabId, text: "" }).catch(() => {});
+    return;
+  }
+  try {
+    if (Date.now() - trackedCacheAt > 120_000) {
+      const st = await chrome.storage.local.get(["hayye_auth_token"]);
+      const tok = st?.hayye_auth_token;
+      if (tok) {
+        const r = await fetch(`${CLOUD_API}/api/products`, { headers: { Authorization: `Bearer ${tok}` } });
+        if (r.ok) {
+          const list = await r.json();
+          trackedUrlsCache = new Set((Array.isArray(list) ? list : []).map((p) => String(p.primary_url || "").split("?")[0].replace(/\/$/, "")));
+          trackedCacheAt = Date.now();
+        }
+      }
+    }
+    const clean = urlStr.split("?")[0].replace(/\/$/, "");
+    if (trackedUrlsCache.has(clean)) {
+      chrome.action.setBadgeText({ tabId, text: "✓" }).catch(() => {});
+      chrome.action.setBadgeBackgroundColor({ tabId, color: "#10B981" }).catch(() => {});
+    } else {
+      chrome.action.setBadgeText({ tabId, text: "" }).catch(() => {});
+    }
+  } catch {}
+}
+chrome.tabs.onUpdated.addListener((tabId, info, tab) => {
+  if (info.status === "complete" && tab?.url) updateTabBadge(tabId, tab.url);
+});
+chrome.tabs.onActivated.addListener(async ({ tabId }) => {
+  try {
+    const tab = await chrome.tabs.get(tabId);
+    if (tab?.url) updateTabBadge(tabId, tab.url);
+  } catch {}
+});
+
 // Sayfa içi "Kaydet" butonundan doğrudan Bulut D1'e kayıt (Tek Doğruluk Kaynağı)
 chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
   if (msg?.type === "HAYYE_WAKE") {
