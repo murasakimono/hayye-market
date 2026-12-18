@@ -11,7 +11,7 @@ import {
 } from "./extras.js";
 import { handleV6Routes, scrapeCloudEvents, sendUserNtfy, runDailySubscriptionNtfy } from "./v6.js";
 
-const VERSION = "7.3.0";
+const VERSION = "7.3.1";
 
 const loginAttempts = new Map();
 function checkLoginRateLimit(ip) {
@@ -1134,6 +1134,7 @@ export default {
         let saved = 0;
         for (const e of evs.slice(0, 150)) {
           if (!e?.id || !e?.title) continue;
+          if (/tükendi|tukendi|satış dışı|satis disi|sold[\s-]?out|iptal/i.test(`${e.title} ${e.price_label || ""}`)) continue;
           await env.DB.prepare(
             `INSERT OR REPLACE INTO webview_events (id, title, category, city, venue, date_label, price_label, image_url, url, source, updated_at)
              VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11)`
@@ -1153,6 +1154,11 @@ export default {
             )
             .run();
           saved++;
+        }
+        // Yeni taramada artık çıkmayan 24 saatten eski otomatik (cld-*) etkinlikleri temizle (usr-* korunur)
+        if (saved >= 10) {
+          const staleCut = new Date(Date.now() - 24 * 3600_000).toISOString();
+          await env.DB.prepare("DELETE FROM webview_events WHERE id LIKE 'cld-%' AND updated_at < ?1").bind(staleCut).run();
         }
         return json({ ok: true, saved });
       }
@@ -1602,7 +1608,11 @@ export default {
                   ticket_bought: Boolean(v?.ticket_bought),
                 };
               })
-              .filter((e) => !blackList.some((b) => e.title.toLowerCase().includes(b)))
+              .filter(
+                (e) =>
+                  !blackList.some((b) => e.title.toLowerCase().includes(b)) &&
+                  !/tükendi|tukendi|satış dışı|satis disi|sold[\s-]?out|iptal/i.test(`${e.title} ${e.price_label || ""}`)
+              )
           );
         }
         if (method === "POST" && path === "/api/events/vote") {

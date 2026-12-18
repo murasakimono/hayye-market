@@ -250,10 +250,7 @@ export const api = {
       ? invoke<DiscoverItem[]>('fetch_discover_deals')
       : httpJson<DiscoverItem[]>('/api/discover'),
 
-  fetchLiveEvents: () =>
-    isTauri()
-      ? invoke<EventItem[]>('fetch_live_events')
-      : httpJson<EventItem[]>('/api/events'),
+  fetchLiveEvents: () => httpJson<EventItem[]>('/api/events'),
 
   setEventVote: (
     eventId: string,

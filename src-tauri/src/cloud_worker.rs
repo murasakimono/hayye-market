@@ -119,6 +119,15 @@ async fn sync_bubilet_events_to_cloud(client: &reqwest::Client) {
             }
             let full = cap[0].to_string();
             let body = cap[2].to_string();
+            let body_low = body.to_lowercase();
+            if body_low.contains("tükendi")
+                || body_low.contains("tukendi")
+                || body_low.contains("satış dışı")
+                || body_low.contains("sold out")
+                || body_low.contains("iptal")
+            {
+                continue;
+            }
             let title = re_title
                 .as_ref()
                 .and_then(|r| r.captures(&full))
