@@ -43,7 +43,7 @@ pub fn spawn_cloud_worker() {
                     .post(format!("{}/api/heartbeat", CLOUD_BASE))
                     .json(&serde_json::json!({
                         "worker_id": "pc",
-                        "meta": { "version": "8.0.0" }
+                        "meta": { "version": "8.1.0" }
                     }))
                     .send()
                     .await;
@@ -88,16 +88,17 @@ async fn sync_bubilet_events_to_cloud(client: &reqwest::Client) {
         ("https://www.bubilet.com.tr/istanbul/etiket/tiyatro", "tiyatro"),
         ("https://www.bubilet.com.tr/istanbul/etiket/stand-up", "standup"),
     ];
-    let re_card = match regex::Regex::new(r#"(?is)<a[^>]+href="(/istanbul/etkinlik/[^"]+)"[^>]*>(.{0,1800}?)</a>"#) {
+    let re_card = match regex::Regex::new(r#"(?is)<a[^>]+href="(/istanbul/etkinlik/[^"]+)"[^>]*>(.{0,4500}?)</a>"#) {
         Ok(r) => r,
         Err(_) => return,
     };
     let re_title = regex::Regex::new(r#"(?i)(?:title|aria-label|alt)="([^"]{3,140})""#).ok();
-    let re_img = regex::Regex::new(r#"(https://cdn\.bubilet\.com\.tr[^\s"']+)"#).ok();
+    let re_img = regex::Regex::new(r#"(https://(?:cdn|img|images|media|static)\.bubilet\.com\.tr[^\s"']+)"#).ok();
+    let re_img_any = regex::Regex::new(r#"(?i)(?:src|data-src|srcSet)="(https://[^"'\s]+\.(?:jpg|jpeg|png|webp)[^"'\s]*)""#).ok();
     let re_price = regex::Regex::new(r#"(\d{2,5}(?:\.\d{3})?)\s*(?:₺|TL)"#).ok();
 
-    let mut seen = std::collections::HashSet::new();
-    let mut events = Vec::new();
+    let mut by_rel: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
+    let mut events: Vec<serde_json::Value> = Vec::new();
 
     for (url, default_cat) in pages {
         let Ok(resp) = client
@@ -110,13 +111,7 @@ async fn sync_bubilet_events_to_cloud(client: &reqwest::Client) {
         };
         let Ok(html) = resp.text().await else { continue };
         for cap in re_card.captures_iter(&html) {
-            if events.len() >= 120 {
-                break;
-            }
             let rel = cap[1].to_string();
-            if !seen.insert(rel.clone()) {
-                continue;
-            }
             let full = cap[0].to_string();
             let body = cap[2].to_string();
             let body_low = body.to_lowercase();
@@ -128,19 +123,36 @@ async fn sync_bubilet_events_to_cloud(client: &reqwest::Client) {
             {
                 continue;
             }
+            let img = re_img
+                .as_ref()
+                .and_then(|r| r.captures(&body))
+                .or_else(|| re_img_any.as_ref().and_then(|r| r.captures(&body)))
+                .map(|c| c[1].replace("&amp;", "&").replace("%2C", ","))
+                .unwrap_or_default();
+
+            if let Some(&idx) = by_rel.get(&rel) {
+                if !img.is_empty() && events[idx]["image_url"].as_str().unwrap_or("").is_empty() {
+                    events[idx]["image_url"] = serde_json::Value::String(img);
+                }
+                continue;
+            }
+            if events.len() >= 120 {
+                continue;
+            }
             let title = re_title
                 .as_ref()
                 .and_then(|r| r.captures(&full))
-                .map(|c| c[1].trim().to_string())
+                .map(|c| {
+                    c[1].trim()
+                        .replace("&quot;", "\"")
+                        .replace("&amp;", "&")
+                        .replace("&#39;", "'")
+                        .replace("&apos;", "'")
+                })
                 .unwrap_or_default();
             if title.len() < 3 {
                 continue;
             }
-            let img = re_img
-                .as_ref()
-                .and_then(|r| r.captures(&body))
-                .map(|c| c[1].replace("&amp;", "&"))
-                .unwrap_or_default();
             let price = re_price
                 .as_ref()
                 .and_then(|r| r.captures(&body))
@@ -156,6 +168,7 @@ async fn sync_bubilet_events_to_cloud(client: &reqwest::Client) {
             };
             let clean_slug: String = rel.chars().filter(|c| c.is_ascii_alphanumeric()).collect();
             let id = format!("cld-bubilet-ist-{}", &clean_slug[..clean_slug.len().min(32)]);
+            by_rel.insert(rel.clone(), events.len());
             events.push(serde_json::json!({
                 "id": id,
                 "title": title,

@@ -570,7 +570,7 @@ pub fn spawn_bridge_server() {
                 } else if method == "GET" && path == "/manifest.webmanifest" {
                     ("200 OK", "application/manifest+json", MANIFEST_JSON.to_string())
                 } else if method == "GET" && path == "/ping" {
-                    ("200 OK", "application/json", r#"{"ok":true,"app":"Hayye Market","version":"8.0.0"}"#.to_string())
+                    ("200 OK", "application/json", r#"{"ok":true,"app":"Hayye Market","version":"8.1.0"}"#.to_string())
                 } else if method == "GET" && path == "/local-worker-key" {
                     let key = std::env::var("LOCALAPPDATA")
                         .ok()

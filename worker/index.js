@@ -10,8 +10,9 @@ import {
   sendMonthlyWinnerReport,
 } from "./extras.js";
 import { handleV6Routes, scrapeCloudEvents, sendUserNtfy, runDailySubscriptionNtfy } from "./v6.js";
+import { handlePublicV8Routes, handleV8Routes } from "./v8.js";
 
-const VERSION = "8.0.0";
+const VERSION = "8.1.0";
 
 // #2.3 D1 tabanlı başarısız giriş deneme sınırı (sadece yanlış şifre sayılır, doğru girişte sıfırlanır)
 async function isLoginBlocked(db, ip) {
@@ -1350,9 +1351,11 @@ export default {
         return json({ ok: true, saved });
       }
 
-      // Public Surprise List endpoint (/api/public/list/:code)
+      // Public Surprise List endpoint (/api/public/list/:code) & Telegram Bot Webhook
       const pubRes = await handlePublicExtras(request, env, path, method, json);
       if (pubRes) return pubRes;
+      const pubV8 = await handlePublicV8Routes(request, env, path, method, json);
+      if (pubV8) return pubV8;
 
       // --- PROTECTED API ROUTES (Require login once users exist) ---
       if (path.startsWith("/api/")) {
@@ -1365,9 +1368,11 @@ export default {
         const activeUser = user || { id: 1, username: "metehan", display_name: "Metehan", role: "admin", partner_workspace_id: null };
         const visibleWs = await getVisibleWorkspaces(env.DB, activeUser);
 
-        // v6.0.0 Routes (Kasa/Piyasa, Portföy, İddia, Abonelik, Kargo, Profil/Durum Duvarı, En İyi Av Oylaması)
+        // v6.0.0 & v8.0 Routes
         const v6Res = await handleV6Routes(request, env, path, method, activeUser, json);
         if (v6Res) return v6Res;
+        const v8Res = await handleV8Routes(request, env, path, method, activeUser, json);
+        if (v8Res) return v8Res;
 
         // Admin Invite Codes & Users management
         if (path === "/api/auth/invites" && method === "GET") {

@@ -980,35 +980,45 @@ export async function scrapeCloudEvents(db, citySlug = "istanbul") {
 
       // Bubilet HTML card fallback parser (<a title="..." href="/<city>/etkinlik/...">)
       if (t.source === "Bubilet") {
-        const seenUrls = new Set();
-        const cardRe = new RegExp(`<a[^>]+href=["'](/${slug}/etkinlik/[^"']+)["'][^>]*>([\\s\\S]{0,1800}?)</a>`, "gi");
+        const seenMap = new Map();
+        const cardRe = new RegExp(`<a[^>]+href=["'](/${slug}/etkinlik/[^"']+)["'][^>]*>([\\s\\S]{0,4500}?)</a>`, "gi");
         let cm;
-        while ((cm = cardRe.exec(html)) !== null && count < 60) {
+        while ((cm = cardRe.exec(html)) !== null && seenMap.size < 80) {
           const relUrl = cm[1];
-          if (seenUrls.has(relUrl)) continue;
-          seenUrls.add(relUrl);
           const tagOpen = cm[0].slice(0, cm[0].indexOf(">") + 1);
           const body = cm[2] || "";
+          const imgM =
+            body.match(/(https:\/\/(?:cdn|img|images|media|static)\.bubilet\.com\.tr[^\s"'<>]+)/i) ||
+            body.match(/(?:src|data-src|srcSet)=["'](https:\/\/[^"'\s]+\.(?:jpg|jpeg|png|webp)[^"'\s]*)["']/i);
+          const img = imgM ? imgM[1].replace(/&amp;/g, "&").replace(/%2C/gi, ",") : "";
+          if (seenMap.has(relUrl)) {
+            const prev = seenMap.get(relUrl);
+            if (!prev.img && img) prev.img = img;
+            continue;
+          }
           const titleM =
             tagOpen.match(/(?:title|aria-label)=["']([^"']{3,140})["']/i) ||
             body.match(/alt=["']([^"']{3,140})["']/i);
           if (!titleM) continue;
-          const name = titleM[1].replace(/\s+/g, " ").trim();
-          const imgM =
-            body.match(/src=["'](https:\/\/cdn\.bubilet\.com\.tr[^"']+)["']/i) ||
-            body.match(/srcSet=["'](https:\/\/cdn\.bubilet\.com\.tr[^\s"']+)/i);
-          const img = imgM ? imgM[1].replace(/&amp;/g, "&") : "";
+          const name = titleM[1]
+            .replace(/&quot;/g, '"')
+            .replace(/&amp;/g, "&")
+            .replace(/&#39;/g, "'")
+            .replace(/\s+/g, " ")
+            .trim();
           const priceM = body.match(/(\d{2,5}(?:\.\d{3})?)\s*(?:₺|TL)/i);
           const priceLabel = priceM ? `${priceM[1]} ₺` : "Bubilet'te Gör";
           const cat = detectEventCategory(name, "konser");
           const evUrl = `https://www.bubilet.com.tr${relUrl}`;
           const id = `cld-bubilet-${slug}-${relUrl.replace(/[^a-z0-9]/gi, "").slice(-32)}`;
-
+          seenMap.set(relUrl, { id, name, cat, priceLabel, img, evUrl });
+        }
+        for (const item of seenMap.values()) {
           await db.prepare(
             `INSERT OR REPLACE INTO webview_events (id, title, category, city, venue, date_label, price_label, image_url, url, source, updated_at)
              VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11)`
           )
-            .bind(id, name.slice(0, 140), cat, cityLabel, cityLabel, "Yakında", priceLabel, img, evUrl, "Bubilet", now)
+            .bind(item.id, item.name.slice(0, 140), item.cat, cityLabel, cityLabel, "Yakında", item.priceLabel, item.img, item.evUrl, "Bubilet", now)
             .run();
           count++;
         }

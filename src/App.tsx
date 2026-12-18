@@ -2014,10 +2014,30 @@ export default function App() {
                     >
                       <div className="relative aspect-[16/10] overflow-hidden" style={{ background: 'var(--surface-2)' }}>
                         {ev.image_url ? (
-                          <img src={ev.image_url} alt={ev.title} className="w-full h-full object-cover" />
+                          <img
+                            src={ev.image_url}
+                            alt={ev.title}
+                            referrerPolicy="no-referrer"
+                            loading="lazy"
+                            onError={(e) => {
+                              (e.currentTarget as HTMLImageElement).style.display = 'none';
+                            }}
+                            className="w-full h-full object-cover"
+                          />
                         ) : (
-                          <div className="w-full h-full flex items-center justify-center opacity-20">
-                            <Ticket className="w-10 h-10" />
+                          <div
+                            className="w-full h-full flex flex-col items-center justify-center gap-1.5 px-4 text-center"
+                            style={{
+                              background:
+                                ev.category === 'standup'
+                                  ? 'linear-gradient(135deg, rgba(245,158,11,0.28), rgba(15,23,42,0.9))'
+                                  : ev.category === 'tiyatro' || ev.category === 'theater'
+                                  ? 'linear-gradient(135deg, rgba(244,63,94,0.28), rgba(15,23,42,0.9))'
+                                  : 'linear-gradient(135deg, rgba(16,185,129,0.26), rgba(59,130,246,0.22), rgba(15,23,42,0.92))',
+                            }}
+                          >
+                            <Ticket className="w-7 h-7 opacity-60" style={{ color: 'var(--accent)' }} />
+                            <span className="text-[11px] font-semibold line-clamp-2 opacity-80">{ev.title}</span>
                           </div>
                         )}
                         <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-black/15 to-black/35" />

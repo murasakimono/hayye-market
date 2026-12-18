@@ -12,16 +12,35 @@ type FallingItem = {
   x: number;
   y: number;
   vy: number;
+  rot: number;
+  vrot: number;
   kind: 'good' | 'gold' | 'heart' | 'bad';
   emoji: string;
   label: string;
 };
 
-const GOOD_EMOJIS = ['🎧', '👟', '💄', '📱', '☕', '🎮', '👜', '⌚'];
+type FloatFx = {
+  x: number;
+  y: number;
+  vy: number;
+  text: string;
+  color: string;
+  life: number;
+};
+
+const GOOD_ITEMS = [
+  { emoji: '🎧', label: '%30 Dip' },
+  { emoji: '👟', label: 'Fırsat' },
+  { emoji: '📱', label: 'Flaş' },
+  { emoji: '💄', label: 'İndirim' },
+  { emoji: '🎮', label: 'Kelepir' },
+  { emoji: '⌚', label: 'Ucuz' },
+  { emoji: '👜', label: 'Kampanya' },
+];
 const BAD_ITEMS = [
-  { emoji: '📈', label: 'Sahte Bindirim' },
-  { emoji: '📦', label: 'Kırık Kargo' },
-  { emoji: '❌', label: 'Stok Bitti' },
+  { emoji: '💣', label: 'Sahte İndirim' },
+  { emoji: '💸', label: 'Kargo Tuzağı' },
+  { emoji: '🔥', label: 'Şişirme' },
 ];
 
 export const GamesHub: React.FC<Props> = ({ isAdmin, onToast }) => {
@@ -49,8 +68,13 @@ export const GamesHub: React.FC<Props> = ({ isAdmin, onToast }) => {
     streak: 0,
     speedLevel: 0,
     lastSpeedBumpAt: 0,
-    basketX: 180,
+    basketX: 200,
+    prevBasketX: 200,
     items: [] as FallingItem[],
+    fx: [] as FloatFx[],
+    shake: 0,
+    flashColor: '',
+    flashAlpha: 0,
     lastSpawn: 0,
     keys: { left: false, right: false },
   });
@@ -77,8 +101,12 @@ export const GamesHub: React.FC<Props> = ({ isAdmin, onToast }) => {
       s.speedLevel = 0;
       s.lastSpeedBumpAt = performance.now();
       s.items = [];
+      s.fx = [];
+      s.shake = 0;
+      s.flashAlpha = 0;
       s.lastSpawn = 0;
-      s.basketX = 180;
+      s.basketX = 200;
+      s.prevBasketX = 200;
       setScore(0);
       setLives(3);
       setCombo(1);
@@ -115,10 +143,16 @@ export const GamesHub: React.FC<Props> = ({ isAdmin, onToast }) => {
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
 
-    const W = 360;
-    const H = 440;
-    const basketW = 74;
-    const basketY = H - 44;
+    const W = 400;
+    const H = 480;
+    const dpr = Math.min(2, window.devicePixelRatio || 1);
+    canvas.width = W * dpr;
+    canvas.height = H * dpr;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+    const basketW = 86;
+    const basketH = 38;
+    const basketY = H - 56;
 
     const finishGame = async () => {
       const s = stateRef.current;
@@ -128,7 +162,7 @@ export const GamesHub: React.FC<Props> = ({ isAdmin, onToast }) => {
       if (s.token && s.score > 0) {
         try {
           await api.submitGameScore(s.token, s.score);
-          onToast(`Skorun kaydedildi: ${s.score} puan!`);
+          onToast(`Oyun bitti! Skorun kaydedildi: ${s.score} puan`);
           loadMeta();
         } catch (e) {
           onToast(String(e));
@@ -136,76 +170,165 @@ export const GamesHub: React.FC<Props> = ({ isAdmin, onToast }) => {
       }
     };
 
+    const loseLife = (now: number, x: number, y: number, reason: string) => {
+      const s = stateRef.current;
+      s.lives -= 1;
+      s.streak = 0;
+      s.combo = 1;
+      // Yanlış yapınca hız geri yavaşlar
+      s.speedLevel = Math.max(0, s.speedLevel - 1);
+      s.lastSpeedBumpAt = now;
+      s.shake = 10;
+      s.flashColor = 'rgba(244,63,94,0.32)';
+      s.flashAlpha = 1;
+      s.fx.push({ x, y, vy: -1.4, text: `${reason} -1 ❤️`, color: '#FDA4AF', life: 1 });
+      setLives(s.lives);
+      setCombo(1);
+      setSpeedLvl(s.speedLevel + 1);
+      if (s.lives <= 0) {
+        finishGame();
+        return true;
+      }
+      return false;
+    };
+
+    const drawBasket = (cx: number, cy: number, tilt: number, glow: boolean) => {
+      ctx.save();
+      ctx.translate(cx, cy + basketH / 2);
+      ctx.rotate(tilt);
+
+      // Soft floor shadow
+      ctx.fillStyle = 'rgba(0,0,0,0.45)';
+      ctx.beginPath();
+      ctx.ellipse(0, basketH / 2 + 4, basketW * 0.46, 6, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Curved metallic handle
+      ctx.strokeStyle = glow ? '#6EE7B7' : '#94A3B8';
+      ctx.lineWidth = 3.5;
+      ctx.beginPath();
+      ctx.arc(0, -basketH / 2 + 2, 24, Math.PI, 0);
+      ctx.stroke();
+
+      // Trapezoid woven basket body
+      const topW = basketW / 2;
+      const botW = basketW * 0.36;
+      const topY = -basketH / 2;
+      const botY = basketH / 2;
+      const grad = ctx.createLinearGradient(0, topY, 0, botY);
+      grad.addColorStop(0, glow ? '#34D399' : '#10B981');
+      grad.addColorStop(1, '#065F46');
+      ctx.fillStyle = grad;
+      ctx.beginPath();
+      ctx.moveTo(-topW, topY);
+      ctx.lineTo(topW, topY);
+      ctx.lineTo(botW, botY);
+      ctx.lineTo(-botW, botY);
+      ctx.closePath();
+      ctx.fill();
+
+      // Woven basket ribs
+      ctx.strokeStyle = 'rgba(5, 20, 14, 0.38)';
+      ctx.lineWidth = 1.6;
+      for (let rx = -24; rx <= 24; rx += 12) {
+        ctx.beginPath();
+        ctx.moveTo(rx, topY + 4);
+        ctx.lineTo(rx * 0.78, botY - 3);
+        ctx.stroke();
+      }
+      ctx.beginPath();
+      ctx.moveTo(-topW + 5, 0);
+      ctx.lineTo(topW - 5, 0);
+      ctx.stroke();
+
+      // Top rim highlight
+      ctx.fillStyle = '#A7F3D0';
+      ctx.beginPath();
+      ctx.roundRect(-topW - 3, topY - 4, basketW + 6, 8, 4);
+      ctx.fill();
+
+      ctx.restore();
+    };
+
     const loop = (now: number) => {
       const s = stateRef.current;
       if (!s.running) return;
 
-      // Her 30 saniyede bir hız artar!
+      // Her 30 saniyede bir hız artar
       if (now - s.lastSpeedBumpAt >= 30_000) {
         s.lastSpeedBumpAt = now;
         s.speedLevel = Math.min(8, s.speedLevel + 1);
         setSpeedLvl(s.speedLevel + 1);
+        s.fx.push({ x: W / 2, y: 80, vy: -0.7, text: `⚡ HIZ SEVİYE ${s.speedLevel + 1}`, color: '#FCD34D', life: 1.2 });
       }
 
-      const speedMult = 1 + s.speedLevel * 0.25;
-      const spawnInterval = Math.max(380, 920 - s.speedLevel * 70);
+      const speedMult = 1 + s.speedLevel * 0.24;
+      const spawnInterval = Math.max(440, 1020 - s.speedLevel * 75);
 
-      if (s.keys.left) s.basketX -= 6.5;
-      if (s.keys.right) s.basketX += 6.5;
-      s.basketX = Math.max(basketW / 2, Math.min(W - basketW / 2, s.basketX));
+      s.prevBasketX = s.basketX;
+      if (s.keys.left) s.basketX -= 7.2;
+      if (s.keys.right) s.basketX += 7.2;
+      s.basketX = Math.max(basketW / 2 + 6, Math.min(W - basketW / 2 - 6, s.basketX));
+      const tilt = Math.max(-0.18, Math.min(0.18, (s.basketX - s.prevBasketX) * 0.018));
 
       if (now - s.lastSpawn > spawnInterval) {
         s.lastSpawn = now;
         const r = Math.random();
         let item: FallingItem;
-        if (r < 0.26) {
+        const x = 36 + Math.random() * (W - 72);
+        if (r < 0.28) {
           const bad = BAD_ITEMS[Math.floor(Math.random() * BAD_ITEMS.length)];
-          item = { x: 26 + Math.random() * (W - 52), y: -20, vy: (2.3 + Math.random() * 1.1) * speedMult, kind: 'bad', emoji: bad.emoji, label: bad.label };
-        } else if (r < 0.31 && s.lives < 3) {
-          item = { x: 26 + Math.random() * (W - 52), y: -20, vy: 2.5 * speedMult, kind: 'heart', emoji: '❤️', label: '+1 Can' };
-        } else if (r < 0.44) {
-          item = { x: 26 + Math.random() * (W - 52), y: -20, vy: (3.1 + Math.random() * 0.9) * speedMult, kind: 'gold', emoji: '⚡', label: 'Gerçek Dip' };
+          item = { x, y: -26, vy: (2.35 + Math.random() * 1.15) * speedMult, rot: 0, vrot: (Math.random() - 0.5) * 0.04, kind: 'bad', emoji: bad.emoji, label: bad.label };
+        } else if (r < 0.33 && s.lives < 3) {
+          item = { x, y: -26, vy: 2.4 * speedMult, rot: 0, vrot: 0, kind: 'heart', emoji: '❤️', label: '+1 Can' };
+        } else if (r < 0.45) {
+          item = { x, y: -26, vy: (2.9 + Math.random() * 0.9) * speedMult, rot: 0, vrot: 0, kind: 'gold', emoji: '⚡', label: 'Süper Dip' };
         } else {
-          const em = GOOD_EMOJIS[Math.floor(Math.random() * GOOD_EMOJIS.length)];
-          item = { x: 26 + Math.random() * (W - 52), y: -20, vy: (2.1 + Math.random() * 1.0) * speedMult, kind: 'good', emoji: em, label: '' };
+          const g = GOOD_ITEMS[Math.floor(Math.random() * GOOD_ITEMS.length)];
+          item = { x, y: -26, vy: (2.05 + Math.random() * 0.95) * speedMult, rot: 0, vrot: 0, kind: 'good', emoji: g.emoji, label: g.label };
         }
         s.items.push(item);
       }
 
-      // Draw background
-      ctx.clearRect(0, 0, W, H);
-      ctx.fillStyle = '#0A0D12';
+      ctx.save();
+      if (s.shake > 0.3) {
+        ctx.translate((Math.random() - 0.5) * s.shake, (Math.random() - 0.5) * s.shake);
+        s.shake *= 0.85;
+      }
+
+      // Rich night-market gradient background
+      const bg = ctx.createLinearGradient(0, 0, 0, H);
+      bg.addColorStop(0, '#070B12');
+      bg.addColorStop(1, '#0F172A');
+      ctx.fillStyle = bg;
       ctx.fillRect(0, 0, W, H);
 
-      // Subtle grid
-      ctx.strokeStyle = 'rgba(255,255,255,0.035)';
-      for (let gx = 0; gx < W; gx += 40) {
-        ctx.beginPath(); ctx.moveTo(gx, 0); ctx.lineTo(gx, H); ctx.stroke();
-      }
+      // Floor lane line
+      ctx.strokeStyle = 'rgba(16,185,129,0.22)';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.moveTo(16, H - 14);
+      ctx.lineTo(W - 16, H - 14);
+      ctx.stroke();
 
       // Update & draw falling items
       const nextItems: FallingItem[] = [];
       for (const it of s.items) {
         it.y += it.vy;
-        const caught = Math.abs(it.x - s.basketX) < basketW / 2 + 12 && it.y >= basketY - 12 && it.y <= basketY + 24;
+        it.rot += it.vrot;
+        const caught = Math.abs(it.x - s.basketX) < basketW / 2 + 16 && it.y >= basketY - 14 && it.y <= basketY + basketH;
         if (caught) {
           if (it.kind === 'bad') {
-            s.lives -= 1;
-            s.streak = 0;
-            s.combo = 1;
-            // Yanlış yapınca hız geri yavaşlasın!
-            s.speedLevel = Math.max(0, s.speedLevel - 1);
-            s.lastSpeedBumpAt = now;
-            setLives(s.lives);
-            setCombo(1);
-            setSpeedLvl(s.speedLevel + 1);
-            if (s.lives <= 0) {
-              finishGame();
+            if (loseLife(now, it.x, basketY - 10, it.label)) {
+              ctx.restore();
               return;
             }
           } else if (it.kind === 'heart') {
             s.lives = Math.min(3, s.lives + 1);
             setLives(s.lives);
+            s.flashColor = 'rgba(16,185,129,0.22)';
+            s.flashAlpha = 0.8;
+            s.fx.push({ x: it.x, y: basketY - 10, vy: -1.3, text: '+1 ❤️ CAN!', color: '#6EE7B7', life: 1 });
           } else {
             s.streak += 1;
             s.combo = s.streak >= 16 ? 5 : s.streak >= 8 ? 3 : s.streak >= 4 ? 2 : 1;
@@ -213,40 +336,94 @@ export const GamesHub: React.FC<Props> = ({ isAdmin, onToast }) => {
             s.score += pts;
             setScore(s.score);
             setCombo(s.combo);
+            s.flashColor = it.kind === 'gold' ? 'rgba(245,158,11,0.22)' : 'rgba(16,185,129,0.16)';
+            s.flashAlpha = 0.65;
+            s.fx.push({
+              x: it.x,
+              y: basketY - 10,
+              vy: -1.3,
+              text: `+${pts}${s.combo > 1 ? ` x${s.combo}` : ''}`,
+              color: it.kind === 'gold' ? '#FCD34D' : '#6EE7B7',
+              life: 1,
+            });
           }
           continue;
         }
-        if (it.y > H + 25) continue;
+
+        // Good / Gold item missed -> lose 1 life!
+        if (it.y > H - 10) {
+          if (it.kind === 'good' || it.kind === 'gold') {
+            if (loseLife(now, Math.max(52, Math.min(W - 52, it.x)), H - 36, 'Kaçırdın!')) {
+              ctx.restore();
+              return;
+            }
+          }
+          continue;
+        }
         nextItems.push(it);
 
-        // Draw item bubble
+        // Draw crisp item pill card
+        ctx.save();
+        ctx.translate(it.x, it.y);
+        ctx.rotate(it.rot);
+
+        const isBad = it.kind === 'bad';
+        const isGold = it.kind === 'gold';
+        const isHeart = it.kind === 'heart';
+        const ringColor = isBad ? '#F43F5E' : isGold ? '#F59E0B' : isHeart ? '#EC4899' : '#10B981';
+        const fillBg = isBad ? 'rgba(136,19,55,0.88)' : isGold ? 'rgba(120,53,15,0.9)' : 'rgba(15,23,42,0.92)';
+
+        ctx.shadowColor = ringColor;
+        ctx.shadowBlur = isBad || isGold ? 14 : 8;
+        ctx.fillStyle = fillBg;
+        ctx.strokeStyle = ringColor;
+        ctx.lineWidth = isBad ? 2.4 : 1.8;
         ctx.beginPath();
-        ctx.arc(it.x, it.y, 18, 0, Math.PI * 2);
-        ctx.fillStyle =
-          it.kind === 'bad'
-            ? 'rgba(244,63,94,0.22)'
-            : it.kind === 'gold'
-            ? 'rgba(16,185,129,0.28)'
-            : 'rgba(255,255,255,0.08)';
+        ctx.roundRect(-28, -24, 56, 48, 14);
         ctx.fill();
-        ctx.font = '20px sans-serif';
+        ctx.stroke();
+        ctx.shadowBlur = 0;
+
+        ctx.font = '22px sans-serif';
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
-        ctx.fillText(it.emoji, it.x, it.y + 1);
+        ctx.fillText(it.emoji, 0, -5);
+
+        ctx.fillStyle = isBad ? '#FECDD3' : isGold ? '#FDE68A' : '#E2E8F0';
+        ctx.font = 'bold 9px sans-serif';
+        ctx.fillText(it.label.slice(0, 11), 0, 15);
+        ctx.restore();
       }
       s.items = nextItems;
 
-      // Draw basket
-      ctx.fillStyle = '#10B981';
-      ctx.beginPath();
-      ctx.roundRect(s.basketX - basketW / 2, basketY, basketW, 24, 12);
-      ctx.fill();
-      ctx.fillStyle = '#07100C';
-      ctx.font = 'bold 12px sans-serif';
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.fillText('🛒 SEPET', s.basketX, basketY + 12);
+      // Draw illustrated basket
+      drawBasket(s.basketX, basketY, tilt, s.flashAlpha > 0.1 && s.flashColor.includes('16,185'));
 
+      // Draw floating score / hit FX
+      s.fx = s.fx.filter((f) => {
+        f.y += f.vy;
+        f.life -= 0.024;
+        if (f.life <= 0) return false;
+        ctx.save();
+        ctx.globalAlpha = Math.min(1, f.life);
+        ctx.font = 'bold 13px sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillStyle = f.color;
+        ctx.fillText(f.text, f.x, f.y);
+        ctx.restore();
+        return true;
+      });
+
+      // Screen impact flash
+      if (s.flashAlpha > 0.02) {
+        ctx.fillStyle = s.flashColor;
+        ctx.globalAlpha = s.flashAlpha;
+        ctx.fillRect(0, 0, W, H);
+        ctx.globalAlpha = 1;
+        s.flashAlpha *= 0.86;
+      }
+
+      ctx.restore();
       rafId = requestAnimationFrame(loop);
     };
 
@@ -258,8 +435,8 @@ export const GamesHub: React.FC<Props> = ({ isAdmin, onToast }) => {
     const canvas = canvasRef.current;
     if (!canvas) return;
     const rect = canvas.getBoundingClientRect();
-    const rel = ((clientX - rect.left) / rect.width) * 360;
-    stateRef.current.basketX = Math.max(37, Math.min(323, rel));
+    const rel = ((clientX - rect.left) / rect.width) * 400;
+    stateRef.current.basketX = Math.max(49, Math.min(351, rel));
   };
 
   return (
@@ -286,11 +463,11 @@ export const GamesHub: React.FC<Props> = ({ isAdmin, onToast }) => {
           </div>
         </div>
 
-        <div className="relative mx-auto max-w-[360px] rounded-2xl overflow-hidden touch-none select-none" style={{ border: '1px solid var(--border-strong)' }}>
+        <div className="relative mx-auto max-w-[400px] rounded-2xl overflow-hidden touch-none select-none" style={{ border: '1px solid var(--border-strong)' }}>
           <canvas
             ref={canvasRef}
-            width={360}
-            height={440}
+            width={400}
+            height={480}
             className="w-full h-auto block cursor-ew-resize"
             onMouseMove={(e) => playing && handlePointer(e.clientX)}
             onTouchMove={(e) => {
@@ -304,9 +481,10 @@ export const GamesHub: React.FC<Props> = ({ isAdmin, onToast }) => {
                   Oyun Bitti: {lastScore} Puan!
                 </div>
               )}
-              <div className="text-xs space-y-1 text-zinc-300">
-                <div>🎧👟⚡ Ürünleri & Flaş İndirimleri topla</div>
-                <div className="text-rose-300">📈 Sahte Bindirim, 📦 Kırık Kargo, ❌ Stok Bitti’den kaç!</div>
+              <div className="text-xs space-y-1.5 text-zinc-200">
+                <div>🟢 <strong>Yeşil &amp; Altın</strong> fırsatları sepetle yakala (kaçırırsan <strong>-1 ❤️</strong>)</div>
+                <div className="text-rose-300">🔴 <strong>💣 Sahte İndirim, 💸 Kargo Tuzağı, 🔥 Şişirme</strong>’den kaç!</div>
+                <div className="text-[11px] text-zinc-400">3 can biterse oyun biter • 30 sn’de hız artar, hata yapınca yavaşlar</div>
               </div>
               <button
                 type="button"

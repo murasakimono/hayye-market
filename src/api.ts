@@ -540,4 +540,56 @@ export const api = {
     httpJson<{ ok: boolean }>('/api/surprise-radar/dates', { method: 'POST', body: JSON.stringify(payload) }),
   deleteSpecialDate: (id: number) =>
     httpJson<{ ok: boolean }>(`/api/surprise-radar/dates/${id}`, { method: 'DELETE' }),
+
+  // v8.0-b: Akıllı Kupon Cüzdanı & Para Nehri
+  getSmartCoupons: () =>
+    httpJson<{
+      ok: boolean;
+      user_stores: string[];
+      matched_count: number;
+      items: { id: string; code: string; store: string; summary: string; source: string; url: string; matched: boolean; posted_at: string }[];
+    }>('/api/smart-coupons'),
+  getMoneyRiver: () =>
+    httpJson<{
+      ok: boolean;
+      next_30d_total_try: number;
+      timeline: { id: string; kind: string; title: string; amount_try: number; date_iso: string; days_left: number; badge: string }[];
+    }>('/api/money-river'),
+
+  // v8.0-c: Telegram Botu & iPhone PWA Web Push
+  getTelegramBotStatus: () =>
+    httpJson<{ ok: boolean; bot_configured: boolean; bot_username: string; linked: boolean; chat_id: string; webhook_url: string }>('/api/telegram/bot-status'),
+  linkTelegramManual: (chat_id: string) =>
+    httpJson<{ ok: boolean; linked: boolean }>('/api/telegram/link-manual', { method: 'POST', body: JSON.stringify({ chat_id }) }),
+  getPushStatus: () =>
+    httpJson<{ ok: boolean; vapid_public_key: string; subscriptions: { id: number; device_label: string; created_at: string }[] }>('/api/push/status'),
+  savePushSubscription: (sub: { endpoint: string; keys?: { p256dh?: string; auth?: string }; device_label?: string }) =>
+    httpJson<{ ok: boolean }>('/api/push/subscribe', { method: 'POST', body: JSON.stringify(sub) }),
+  deletePushSubscription: () => httpJson<{ ok: boolean }>('/api/push/subscribe', { method: 'DELETE' }),
+
+  // v8.0-d: Doğal Dille Kurallar & Sepet Otopilotu
+  getRules: () =>
+    httpJson<{ id: number; prompt_text: string; parsed: any; active: boolean; trigger_count: number; created_at: string }[]>('/api/rules'),
+  addRule: (prompt_text: string) =>
+    httpJson<{ ok: boolean; id: number; parsed: any }>('/api/rules', { method: 'POST', body: JSON.stringify({ prompt_text }) }),
+  deleteRule: (id: number) => httpJson<{ ok: boolean }>(`/api/rules/${id}`, { method: 'DELETE' }),
+  evaluateRules: () =>
+    httpJson<{ ok: boolean; evaluated_rules: number; matches: { rule_id: number; prompt_text: string; detail: string }[] }>('/api/rules/evaluate', {
+      method: 'POST',
+    }),
+  getCartAutopilot: () =>
+    httpJson<{
+      ok: boolean;
+      total_cart_try: number;
+      store_count: number;
+      plans: {
+        host: string;
+        free_shipping_threshold: number;
+        subtotal_try: number;
+        free_shipping_reached: boolean;
+        free_shipping_gap_try: number;
+        matched_coupons: { code: string; info: string }[];
+        items: { id: number; title: string; price_try: number; url: string; image_url: string; desire_score: number }[];
+      }[];
+    }>('/api/cart-autopilot'),
 };

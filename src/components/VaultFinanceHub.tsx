@@ -15,6 +15,8 @@ import {
 } from 'lucide-react';
 import { api } from '../api';
 import { fmtTry } from '../types';
+import { V8FinanceAddons } from './V8FinanceAddons';
+import { V8AutomationPanel } from './V8AutomationPanel';
 
 interface Props {
   onToast: (msg: string) => void;
@@ -46,7 +48,7 @@ const CARRIERS = [
 const CARGO_STEPS = ['Kargoya Verildi', 'Transferde', 'Dağıtımda', 'Teslim Edildi'];
 
 export const VaultFinanceHub: React.FC<Props> = ({ onToast }) => {
-  const [sub, setSub] = useState<'finance' | 'subs' | 'cargo'>('finance');
+  const [sub, setSub] = useState<'finance' | 'subs' | 'cargo' | 'river' | 'autopilot'>('finance');
 
   // Finance + Portfolio + Predictions
   const [port, setPort] = useState<any>(null);
@@ -91,6 +93,8 @@ export const VaultFinanceHub: React.FC<Props> = ({ onToast }) => {
           { id: 'finance', label: '💰 Piyasa, Portföy & İddia', icon: Coins },
           { id: 'subs', label: `📦 Abonelik Bekçisi${subs?.items?.length ? ` (${subs.items.length})` : ''}`, icon: CreditCard },
           { id: 'cargo', label: `🧾 Kargo Merkezi${cargos.length ? ` (${cargos.length})` : ''}`, icon: Truck },
+          { id: 'river', label: '🌊 Para Nehri & Kuponlar', icon: Wallet },
+          { id: 'autopilot', label: '🤖 Otopilot, Kurallar & Push', icon: Coins },
         ].map((t) => (
           <button
             key={t.id}
@@ -673,6 +677,12 @@ export const VaultFinanceHub: React.FC<Props> = ({ onToast }) => {
           </div>
         </div>
       )}
+
+      {/* 4. v8.0-b: PARA NEHRİ & AKILLI KUPON CÜZDANI */}
+      {sub === 'river' && <V8FinanceAddons onToast={onToast} />}
+
+      {/* 5. v8.0-c & v8.0-d: SEPET OTOPİLOTU, DOĞAL DİLLE KURALLAR, TELEGRAM BOT & WEB PUSH */}
+      {sub === 'autopilot' && <V8AutomationPanel onToast={onToast} />}
     </div>
   );
 };

@@ -6,6 +6,17 @@ import './index.css';
 
 const isHudMode = new URLSearchParams(window.location.search).get('hud') === '1';
 
+if (
+  typeof window !== 'undefined' &&
+  'serviceWorker' in navigator &&
+  window.location.protocol === 'https:' &&
+  !('__TAURI_INTERNALS__' in window)
+) {
+  window.addEventListener('load', () => {
+    navigator.serviceWorker.register('/sw.js').catch(() => {});
+  });
+}
+
 class ErrorBoundary extends React.Component<
   { children: React.ReactNode },
   { err: Error | null }
