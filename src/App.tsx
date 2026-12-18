@@ -536,6 +536,13 @@ export default function App() {
       const clean = `${window.location.pathname}${sp.toString() ? `?${sp.toString()}` : ''}`;
       window.history.replaceState({}, '', clean);
     }
+    const gm = sp.get('gmail');
+    if (gm) {
+      notify(gm === 'ok' ? '📬 Gmail bağlandı! Hayye Merkez → Siparişler sekmesinden çekebilirsin ✓' : `Gmail bağlantısı tamamlanamadı (${gm}).`);
+      sp.delete('gmail');
+      const clean = `${window.location.pathname}${sp.toString() ? `?${sp.toString()}` : ''}`;
+      window.history.replaceState({}, '', clean);
+    }
     const deepPid = Number(sp.get('p') || 0);
     if (deepPid > 0) {
       setSelectedId(deepPid);
@@ -3266,6 +3273,23 @@ export default function App() {
                                 {storeComplaint.solved_pct != null ? ` · %${storeComplaint.solved_pct} çözüm` : ''}
                               </button>
                             )}
+                            <button
+                              type="button"
+                              onClick={async () => {
+                                try {
+                                  const r = await api.checkStoreStock(selected.id);
+                                  notify(r.malls.length > 0 ? `🏬 ${r.brand}: ${r.malls.slice(0, 4).join(', ')} AVM'lerinde mevcut!` : r.note);
+                                  if (r.store_finder_url && r.malls.length > 0) api.openExternal(r.store_finder_url);
+                                } catch (e: any) {
+                                  notify(String(e?.message || 'Mağaza sorgulanamadı'));
+                                }
+                              }}
+                              className="px-2.5 py-1 rounded-full font-semibold cursor-pointer"
+                              style={{ background: 'var(--surface-2)', border: '1px solid var(--border)', color: 'var(--ink)' }}
+                              title="Hangi AVM mağazalarında olduğunu kontrol et"
+                            >
+                              🏬 Mağazada Var mı?
+                            </button>
                           </div>
                         )}
                       </div>

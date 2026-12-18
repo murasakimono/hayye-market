@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { ExternalLink, Flame, Heart, Layers, Lock, Plus, RefreshCw, Sparkles, Star, Trash2, X } from 'lucide-react';
+import { Calendar, Camera, ExternalLink, Flame, Heart, Layers, Lock, MapPin, Plus, RefreshCw, Sparkles, Star, Trash2, X } from 'lucide-react';
 import { api } from './api';
 import type { ProductDetail } from './types';
 
@@ -9,7 +9,7 @@ interface Props {
   onClose: () => void;
   onToast: (msg: string) => void;
   onRefreshProducts: () => Promise<void>;
-  initialTab?: 'swipe' | 'outfits' | 'partner_taste';
+  initialTab?: 'swipe' | 'outfits' | 'decode' | 'drops' | 'mall' | 'partner_taste';
 }
 
 const SLOTS = [
@@ -28,7 +28,7 @@ export const StyleStudioModal: React.FC<Props> = ({
   onRefreshProducts,
   initialTab = 'swipe',
 }) => {
-  const [tab, setTab] = useState<'swipe' | 'outfits' | 'partner_taste'>(
+  const [tab, setTab] = useState<'swipe' | 'outfits' | 'decode' | 'drops' | 'mall' | 'partner_taste'>(
     initialTab === 'partner_taste' && !isAdmin ? 'swipe' : initialTab
   );
   const [loading, setLoading] = useState(false);
@@ -54,6 +54,23 @@ export const StyleStudioModal: React.FC<Props> = ({
   // N5: İlayda'nın Zevki (Admin-only)
   const [partnerTaste, setPartnerTaste] = useState<any>(null);
 
+  // N4: Kombini Çöz
+  const [decodePieces, setDecodePieces] = useState<any[]>([]);
+  const [decoding, setDecoding] = useState(false);
+
+  // N7: Drop Takvimi
+  const [drops, setDrops] = useState<any[]>([]);
+  const [dBrand, setDBrand] = useState('');
+  const [dTitle, setDTitle] = useState('');
+  const [dDate, setDDate] = useState('');
+  const [dUrl, setDUrl] = useState('');
+  const [dropsBusy, setDropsBusy] = useState(false);
+
+  // N9: AVM Modu
+  const [selectedMall, setSelectedMall] = useState('Zorlu Center');
+  const [mallList, setMallList] = useState<string[]>(['Zorlu Center', 'İstinyePark', 'Akasya', 'Cevahir', 'Vadistanbul']);
+  const [mallItems, setMallItems] = useState<any[]>([]);
+
   const loadTab = async (t: string) => {
     setLoading(true);
     try {
@@ -65,6 +82,13 @@ export const StyleStudioModal: React.FC<Props> = ({
       } else if (t === 'outfits') {
         const r = await api.getOutfits();
         setOutfits(r.outfits || []);
+      } else if (t === 'drops') {
+        const r = await api.getDrops();
+        setDrops(r.drops || []);
+      } else if (t === 'mall') {
+        const r = await api.getMallMode(selectedMall);
+        setMallList(r.malls || mallList);
+        setMallItems(r.items || []);
       } else if (t === 'partner_taste' && isAdmin) {
         const r = await api.getAdminPartnerTaste();
         setPartnerTaste(r);
@@ -165,7 +189,28 @@ export const StyleStudioModal: React.FC<Props> = ({
             className="px-3.5 py-1.5 rounded-full text-xs font-semibold flex items-center gap-1.5 shrink-0 cursor-pointer"
             style={{ background: tab === 'outfits' ? 'var(--accent)' : 'var(--surface-2)', color: tab === 'outfits' ? 'var(--accent-ink)' : 'var(--ink)' }}
           >
-            <Layers className="w-3.5 h-3.5" /> Kombin Stüdyosu ({outfits.length})
+            <Layers className="w-3.5 h-3.5" /> Kombinler ({outfits.length})
+          </button>
+          <button
+            onClick={() => setTab('decode')}
+            className="px-3.5 py-1.5 rounded-full text-xs font-semibold flex items-center gap-1.5 shrink-0 cursor-pointer"
+            style={{ background: tab === 'decode' ? 'var(--accent)' : 'var(--surface-2)', color: tab === 'decode' ? 'var(--accent-ink)' : 'var(--ink)' }}
+          >
+            <Camera className="w-3.5 h-3.5" /> Kombini Çöz
+          </button>
+          <button
+            onClick={() => setTab('drops')}
+            className="px-3.5 py-1.5 rounded-full text-xs font-semibold flex items-center gap-1.5 shrink-0 cursor-pointer"
+            style={{ background: tab === 'drops' ? 'var(--accent)' : 'var(--surface-2)', color: tab === 'drops' ? 'var(--accent-ink)' : 'var(--ink)' }}
+          >
+            <Calendar className="w-3.5 h-3.5" /> Drop Takvimi
+          </button>
+          <button
+            onClick={() => setTab('mall')}
+            className="px-3.5 py-1.5 rounded-full text-xs font-semibold flex items-center gap-1.5 shrink-0 cursor-pointer"
+            style={{ background: tab === 'mall' ? 'var(--accent)' : 'var(--surface-2)', color: tab === 'mall' ? 'var(--accent-ink)' : 'var(--ink)' }}
+          >
+            <MapPin className="w-3.5 h-3.5" /> AVM Modu
           </button>
           {isAdmin && (
             <button
@@ -382,6 +427,167 @@ export const StyleStudioModal: React.FC<Props> = ({
                   ))
                 )}
               </div>
+            </div>
+          )}
+
+          {/* N4: KOMBİNİ ÇÖZ (Workers AI Vision) */}
+          {!loading && tab === 'decode' && (
+            <div className="space-y-4">
+              <div className="p-4 rounded-2xl space-y-3" style={{ background: 'var(--surface-2)', border: '1px solid var(--border)' }}>
+                <div className="text-xs font-bold">📸 Fotoğraftan Kombini Parça Parça Çöz (Workers AI Vision)</div>
+                <div className="text-[11px]" style={{ color: 'var(--muted)' }}>
+                  Instagram / Pinterest / TikTok kombin ekran görüntüsü yükle; AI üst, alt, ayakkabı ve aksesuarları tek tek çıkarıp Trendyol &amp; Akakçe arama linklerini üretsin.
+                </div>
+                <label className="inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold cursor-pointer" style={{ background: 'var(--accent)', color: 'var(--accent-ink)' }}>
+                  <Camera className="w-4 h-4" />
+                  {decoding ? 'AI Çözümlüyor (~5 sn)...' : 'Kombin Fotoğrafı Seç'}
+                  <input
+                    type="file"
+                    accept="image/*"
+                    className="hidden"
+                    disabled={decoding}
+                    onChange={async (e) => {
+                      const file = e.target.files?.[0];
+                      if (!file) return;
+                      setDecoding(true);
+                      try {
+                        const b64 = await new Promise<string>((res, rej) => {
+                          const fr = new FileReader();
+                          fr.onload = () => res(String(fr.result || ''));
+                          fr.onerror = rej;
+                          fr.readAsDataURL(file);
+                        });
+                        const r = await api.decodeOutfitImage(b64);
+                        setDecodePieces(r.pieces || []);
+                        onToast(`✓ ${(r.pieces || []).length} parça ayrıştırıldı!`);
+                      } catch (err: any) {
+                        onToast(String(err?.message || 'Çözümlenemedi'));
+                      } finally {
+                        setDecoding(false);
+                      }
+                    }}
+                  />
+                </label>
+              </div>
+              {decodePieces.length > 0 && (
+                <div className="space-y-2">
+                  {decodePieces.map((pc, idx) => (
+                    <div key={idx} className="p-3 rounded-2xl flex flex-wrap items-center justify-between gap-2" style={{ background: 'var(--surface-2)', border: '1px solid var(--border)' }}>
+                      <div>
+                        <div className="text-xs font-bold">{pc.name} {pc.color ? `(${pc.color})` : ''}</div>
+                        <div className="text-[10.5px]" style={{ color: 'var(--muted)' }}>Sorgu: {pc.search_query}</div>
+                      </div>
+                      <div className="flex items-center gap-1.5 text-[10.5px] font-semibold">
+                        <button onClick={() => api.openExternal(pc.links.trendyol)} className="px-2.5 py-1 rounded-lg cursor-pointer" style={{ background: 'var(--accent)', color: 'var(--accent-ink)' }}>Trendyol ↗</button>
+                        <button onClick={() => api.openExternal(pc.links.akakce)} className="px-2.5 py-1 rounded-lg cursor-pointer" style={{ background: 'var(--bg)', border: '1px solid var(--border)' }}>Akakçe ↗</button>
+                        <button onClick={() => api.openExternal(pc.links.google)} className="px-2.5 py-1 rounded-lg cursor-pointer" style={{ background: 'var(--bg)', border: '1px solid var(--border)' }}>Google ↗</button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* N7: DROP TAKVİMİ */}
+          {!loading && tab === 'drops' && (
+            <div className="space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="text-xs font-bold">🚀 Drop &amp; Collab Takvimi (Wunder, Lowera, Flaw, Void + Özel Droplar)</div>
+                <button
+                  disabled={dropsBusy}
+                  onClick={async () => {
+                    setDropsBusy(true);
+                    try {
+                      const r = await api.refreshDrops();
+                      onToast(`✓ ${r.added} yeni drop tarandı`);
+                      await loadTab('drops');
+                    } finally {
+                      setDropsBusy(false);
+                    }
+                  }}
+                  className="px-3 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1 cursor-pointer"
+                  style={{ background: 'var(--accent)', color: 'var(--accent-ink)' }}
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${dropsBusy ? 'animate-spin' : ''}`} /> Dropları Tara
+                </button>
+              </div>
+              <form
+                onSubmit={async (e) => {
+                  e.preventDefault();
+                  if (!dBrand.trim() || !dTitle.trim()) return;
+                  await api.addDrop({ brand: dBrand.trim(), title: dTitle.trim(), drop_date: dDate, url: dUrl.trim() });
+                  setDBrand(''); setDTitle(''); setDDate(''); setDUrl('');
+                  onToast('Drop takvime eklendi ✓');
+                  await loadTab('drops');
+                }}
+                className="grid grid-cols-2 sm:grid-cols-5 gap-2"
+              >
+                <input value={dBrand} onChange={(e) => setDBrand(e.target.value)} placeholder="Marka (SNKRS TR)" className="px-2.5 py-1.5 rounded-xl text-xs" style={{ background: 'var(--surface-2)', border: '1px solid var(--border)' }} required />
+                <input value={dTitle} onChange={(e) => setDTitle(e.target.value)} placeholder="Ürün / Collab" className="px-2.5 py-1.5 rounded-xl text-xs" style={{ background: 'var(--surface-2)', border: '1px solid var(--border)' }} required />
+                <input value={dDate} onChange={(e) => setDDate(e.target.value)} type="date" className="px-2.5 py-1.5 rounded-xl text-xs" style={{ background: 'var(--surface-2)', border: '1px solid var(--border)' }} />
+                <input value={dUrl} onChange={(e) => setDUrl(e.target.value)} placeholder="Link (opsiyonel)" className="px-2.5 py-1.5 rounded-xl text-xs" style={{ background: 'var(--surface-2)', border: '1px solid var(--border)' }} />
+                <button type="submit" className="px-3 py-1.5 rounded-xl text-xs font-bold cursor-pointer" style={{ background: 'var(--surface-2)', border: '1px solid var(--border)', color: 'var(--accent)' }}>+ Ekle</button>
+              </form>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                {drops.map((d) => (
+                  <div key={d.id} className="p-2.5 rounded-2xl flex items-center gap-2.5" style={{ background: 'var(--surface-2)', border: '1px solid var(--border)' }}>
+                    {d.image_url && <img src={d.image_url} alt="" className="w-12 h-12 rounded-xl object-cover shrink-0" />}
+                    <div className="min-w-0 flex-1 cursor-pointer" onClick={() => d.url && api.openExternal(d.url)}>
+                      <div className="text-[10px] font-bold uppercase" style={{ color: 'var(--accent)' }}>{d.brand} · {d.drop_date || 'Yakında'}</div>
+                      <div className="text-xs font-semibold truncate">{d.title}</div>
+                      {d.price_try > 0 && <div className="text-[11px] font-mono-num" style={{ color: 'var(--muted)' }}>{d.price_try} ₺</div>}
+                    </div>
+                    <button onClick={async () => { await api.deleteDrop(d.id); await loadTab('drops'); }} className="text-rose-400 p-1 cursor-pointer"><Trash2 className="w-3.5 h-3.5" /></button>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {/* N9: AVM MODU */}
+          {!loading && tab === 'mall' && (
+            <div className="space-y-4">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-xs font-bold">🏬 Hangi AVM'desin?</span>
+                <select
+                  value={selectedMall}
+                  onChange={async (e) => {
+                    const next = e.target.value;
+                    setSelectedMall(next);
+                    const r = await api.getMallMode(next);
+                    setMallItems(r.items || []);
+                  }}
+                  className="px-3 py-1.5 rounded-xl text-xs font-semibold"
+                  style={{ background: 'var(--surface-2)', border: '1px solid var(--border)' }}
+                >
+                  {mallList.map((m) => <option key={m} value={m}>{m}</option>)}
+                </select>
+                <span className="text-[11px]" style={{ color: 'var(--muted)' }}>
+                  {mallItems.length} takip ürünün bu AVM'de denenebilir!
+                </span>
+              </div>
+              {mallItems.length === 0 ? (
+                <div className="text-xs text-center py-8" style={{ color: 'var(--muted)' }}>
+                  {selectedMall} mağazalarıyla eşleşen alınmamış takip ürünün bulunamadı.
+                </div>
+              ) : (
+                <div className="space-y-2">
+                  {mallItems.map((it) => (
+                    <div key={it.id} onClick={() => it.url && api.openExternal(it.url)} className="p-3 rounded-2xl flex items-center gap-3 cursor-pointer" style={{ background: 'var(--surface-2)', border: '1px solid var(--border)' }}>
+                      {it.image_url && <img src={it.image_url} alt="" className="w-12 h-12 rounded-xl object-cover shrink-0" />}
+                      <div className="min-w-0 flex-1">
+                        <div className="text-[10.5px] font-bold" style={{ color: 'var(--accent)' }}>{it.brand} · {it.price_try > 0 ? `${it.price_try} ₺` : ''}</div>
+                        <div className="text-xs font-semibold truncate">{it.title}</div>
+                        <div className="flex flex-wrap gap-2 mt-0.5 text-[10.5px]" style={{ color: 'var(--muted)' }}>
+                          {it.size_hint && <span>🏷️ Bedenin: <strong>{it.size_hint}</strong></span>}
+                          {it.personal_note && <span>📝 {it.personal_note}</span>}
+                        </div>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
             </div>
           )}
 

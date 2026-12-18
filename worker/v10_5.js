@@ -133,6 +133,11 @@ export async function handlePublicV105Routes(request, env, path, method, jsonFn,
       });
       const tokJson = await tokRes.json();
       if (!tokJson?.access_token) return Response.redirect("https://hayyemarket.com/?spotify=token_err", 302);
+      // N11: Konser Hazırlığı playlist oluşturma için Spotify erişim belirtecini sakla
+      await env.DB.prepare("INSERT INTO settings (key, val) VALUES (?1, ?2) ON CONFLICT(key) DO UPDATE SET val = excluded.val")
+        .bind(`u:${uid}:spotify_token`, JSON.stringify({ access_token: tokJson.access_token, refresh_token: tokJson.refresh_token || "", expires_at: Date.now() + Number(tokJson.expires_in || 3600) * 1000 }))
+        .run()
+        .catch(() => {});
       const topRes = await fetch("https://api.spotify.com/v1/me/top/artists?limit=20&time_range=medium_term", {
         headers: { Authorization: `Bearer ${tokJson.access_token}` },
       });
@@ -192,7 +197,7 @@ export async function handleAuthedV105Routes(request, env, path, method, activeU
       client_id: cid,
       response_type: "code",
       redirect_uri: "https://hayyemarket.com/api/spotify/callback",
-      scope: "user-top-read",
+      scope: "user-top-read playlist-modify-private",
       state,
     });
     return jsonFn({ ok: true, auth_url: `https://accounts.spotify.com/authorize?${qs.toString()}` });

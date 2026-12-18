@@ -747,4 +747,30 @@ export const api = {
   deleteOutfit: (id: number) => httpJson<{ ok: boolean }>(`/api/outfits/${id}`, { method: 'DELETE' }),
 
   getAdminPartnerTaste: () => httpJson<any>('/api/admin/partner-taste'),
+
+  // v11.0.0 Faz D: N8 Mağazada Var mı, N9 AVM Modu, N7 Drop Takvimi, N4 Kombini Çöz, N10 Gmail Sipariş, N11 Konser Hazırlığı
+  checkStoreStock: (product_id: number, city = 'İstanbul') =>
+    httpJson<{ ok: boolean; brand: string; malls: string[]; store_finder_url: string; note: string }>('/api/store-stock/check', {
+      method: 'POST',
+      body: JSON.stringify({ product_id, city }),
+    }),
+  getMallMode: (mall = 'Zorlu Center') =>
+    httpJson<{ ok: boolean; mall: string; malls: string[]; items: any[] }>(`/api/mall-mode?mall=${encodeURIComponent(mall)}`),
+  getDrops: () => httpJson<{ ok: boolean; drops: any[] }>('/api/drops'),
+  addDrop: (p: { brand: string; title: string; drop_date?: string; price_try?: number; url?: string }) =>
+    httpJson<{ ok: boolean }>('/api/drops', { method: 'POST', body: JSON.stringify(p) }),
+  refreshDrops: () => httpJson<{ ok: boolean; added: number }>('/api/drops/refresh', { method: 'POST' }),
+  deleteDrop: (id: number) => httpJson<{ ok: boolean }>(`/api/drops/${id}`, { method: 'DELETE' }),
+  decodeOutfitImage: (image_base64: string) =>
+    httpJson<{ ok: boolean; pieces: any[] }>('/api/outfit/decode', { method: 'POST', body: JSON.stringify({ image_base64 }) }),
+  getGmailAuthUrl: () => httpJson<{ ok: boolean; auth_url?: string; needs_key?: boolean; error?: string }>('/api/gmail/auth-url'),
+  getGmailOrders: () => httpJson<{ ok: boolean; connected: boolean; has_google_secret: boolean; orders: any[] }>('/api/gmail/orders'),
+  syncGmailOrders: () => httpJson<{ ok: boolean; synced: number }>('/api/gmail/sync', { method: 'POST' }),
+  deleteGmailOrder: (id: number) => httpJson<{ ok: boolean }>(`/api/gmail/orders/${id}`, { method: 'DELETE' }),
+  getConcertPrep: (artist: string) => httpJson<any>(`/api/concert/prep?artist=${encodeURIComponent(artist)}`),
+  createConcertPlaylist: (artist: string, songs: string[]) =>
+    httpJson<{ ok: boolean; playlist_url: string; added_tracks: number }>('/api/concert/playlist', {
+      method: 'POST',
+      body: JSON.stringify({ artist, songs }),
+    }),
 };

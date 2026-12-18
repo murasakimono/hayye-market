@@ -1,12 +1,12 @@
 import React, { useEffect, useState } from 'react';
-import { Bell, Calendar, Check, Copy, ExternalLink, Gamepad2, RefreshCw, Ruler, ShoppingCart, Smartphone, Trash2, Wallet, X } from 'lucide-react';
+import { Bell, Calendar, Check, Copy, ExternalLink, Gamepad2, Mail, Music, RefreshCw, Ruler, ShoppingCart, Smartphone, Trash2, Wallet, X } from 'lucide-react';
 import { api } from './api';
 
 interface Props {
   folders: Array<{ id: number; name: string }>;
   onClose: () => void;
   onToast: (msg: string) => void;
-  initialTab?: 'calendar' | 'alerts' | 'grocery' | 'games' | 'budgets' | 'profile' | 'shortcut';
+  initialTab?: 'calendar' | 'alerts' | 'grocery' | 'orders' | 'concert' | 'games' | 'budgets' | 'profile' | 'shortcut';
 }
 
 export const UnifiedHub: React.FC<Props> = ({ folders, onClose, onToast, initialTab = 'calendar' }) => {
@@ -30,6 +30,15 @@ export const UnifiedHub: React.FC<Props> = ({ folders, onClose, onToast, initial
   const [gQuery, setGQuery] = useState('');
   const [gQty, setGQty] = useState('1');
   const [gBusy, setGBusy] = useState(false);
+  // N10: Gmail Siparişler
+  const [mailOrders, setMailOrders] = useState<any[]>([]);
+  const [gmailConnected, setGmailConnected] = useState(false);
+  const [hasGoogleSecret, setHasGoogleSecret] = useState(false);
+  const [mailSyncing, setMailSyncing] = useState(false);
+  // N11: Konser Hazırlığı
+  const [concertArtist, setConcertArtist] = useState('');
+  const [concertData, setConcertData] = useState<any>(null);
+  const [concertBusy, setConcertBusy] = useState(false);
   const [rateAlerts, setRateAlerts] = useState<any[]>([]);
   const [raAsset, setRaAsset] = useState<'GOLD' | 'USD' | 'EUR'>('GOLD');
   const [raDir, setRaDir] = useState<'below' | 'above'>('below');
@@ -53,6 +62,11 @@ export const UnifiedHub: React.FC<Props> = ({ folders, onClose, onToast, initial
         const r = await api.getGroceryList();
         setGroceryItems(r.items || []);
         setGrocerySummary(r.summary || { active_count: 0, split_total_try: 0, single_markets: [] });
+      } else if (t === 'orders') {
+        const r = await api.getGmailOrders();
+        setMailOrders(r.orders || []);
+        setGmailConnected(Boolean(r.connected));
+        setHasGoogleSecret(Boolean(r.has_google_secret));
       } else if (t === 'games') {
         const r = await api.getGameDeals();
         setFreebies(r.freebies || []);
@@ -91,6 +105,8 @@ export const UnifiedHub: React.FC<Props> = ({ folders, onClose, onToast, initial
     { id: 'calendar', label: 'Takvim', icon: Calendar },
     { id: 'alerts', label: 'Bildirimler', icon: Bell },
     { id: 'grocery', label: 'Market', icon: ShoppingCart },
+    { id: 'orders', label: 'Siparişler', icon: Mail },
+    { id: 'concert', label: 'Konser', icon: Music },
     { id: 'games', label: 'Oyunlar', icon: Gamepad2 },
     { id: 'budgets', label: 'Bütçe', icon: Wallet },
     { id: 'profile', label: 'Beden & Kur', icon: Ruler },
@@ -410,6 +426,155 @@ export const UnifiedHub: React.FC<Props> = ({ folders, onClose, onToast, initial
                   ))
                 )}
               </div>
+            </div>
+          )}
+
+          {/* 2c. N10 Mailden Siparişler (Gmail OAuth) */}
+          {!loading && tab === 'orders' && (
+            <div className="space-y-4">
+              <div className="p-4 rounded-2xl flex flex-wrap items-center justify-between gap-2" style={{ background: 'var(--surface-2)', border: '1px solid var(--border)' }}>
+                <div>
+                  <div className="text-xs font-bold">📬 Gmail Sipariş &amp; Kargo Otomatik Çekici</div>
+                  <div className="text-[11px]" style={{ color: 'var(--muted)' }}>
+                    Trendyol, Hepsiburada, Amazon, Zara ve kargo maillerini salt-okunur tarar.
+                  </div>
+                </div>
+                <div className="flex items-center gap-2">
+                  {gmailConnected ? (
+                    <button
+                      disabled={mailSyncing}
+                      onClick={async () => {
+                        setMailSyncing(true);
+                        try {
+                          const r = await api.syncGmailOrders();
+                          onToast(`✓ ${r.synced} sipariş/kargo maili güncellendi`);
+                          await loadTab('orders');
+                        } catch (e: any) {
+                          onToast(String(e?.message || 'Senkron hatası'));
+                        } finally {
+                          setMailSyncing(false);
+                        }
+                      }}
+                      className="px-3.5 py-1.5 rounded-xl text-xs font-bold cursor-pointer"
+                      style={{ background: 'var(--accent)', color: 'var(--accent-ink)' }}
+                    >
+                      {mailSyncing ? 'Taranıyor...' : '🔄 Mailden Çek'}
+                    </button>
+                  ) : (
+                    <button
+                      onClick={async () => {
+                        const r = await api.getGmailAuthUrl();
+                        if (r.auth_url) api.openExternal(r.auth_url);
+                        else onToast(r.error || 'GOOGLE_CLIENT_ID bekleniyor.');
+                      }}
+                      className="px-3.5 py-1.5 rounded-xl text-xs font-bold cursor-pointer"
+                      style={{ background: hasGoogleSecret ? '#EA4335' : 'var(--bg)', color: hasGoogleSecret ? '#fff' : 'var(--muted)', border: '1px solid var(--border)' }}
+                    >
+                      {hasGoogleSecret ? 'Gmail ile Bağlan' : 'Google Anahtarı Bekleniyor'}
+                    </button>
+                  )}
+                </div>
+              </div>
+              {mailOrders.length === 0 ? (
+                <div className="text-xs text-center py-8" style={{ color: 'var(--muted)' }}>
+                  Henüz çekilmiş sipariş maili yok.
+                </div>
+              ) : (
+                <div className="space-y-2">
+                  {mailOrders.map((o) => (
+                    <div key={o.id} className="p-3 rounded-2xl flex items-center justify-between gap-3" style={{ background: 'var(--surface-2)', border: '1px solid var(--border)' }}>
+                      <div className="min-w-0 flex-1">
+                        <div className="text-xs font-semibold truncate">{o.store_name} · {o.title}</div>
+                        <div className="text-[11px] font-mono-num" style={{ color: 'var(--muted)' }}>
+                          {o.order_date} · <strong>{o.status}</strong>
+                          {o.amount_try > 0 ? ` · ${o.amount_try} ₺` : ''}
+                          {o.tracking_no ? ` · Kargo: ${o.cargo_company} ${o.tracking_no}` : ''}
+                        </div>
+                      </div>
+                      <button onClick={async () => { await api.deleteGmailOrder(o.id); await loadTab('orders'); }} className="text-rose-400 p-1 cursor-pointer"><Trash2 className="w-3.5 h-3.5" /></button>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* 2d. N11 Konser Hazırlığı (setlist.fm + Spotify Playlist) */}
+          {!loading && tab === 'concert' && (
+            <div className="space-y-4">
+              <form
+                onSubmit={async (e) => {
+                  e.preventDefault();
+                  if (!concertArtist.trim()) return;
+                  setConcertBusy(true);
+                  try {
+                    const r = await api.getConcertPrep(concertArtist.trim());
+                    setConcertData(r);
+                  } catch (err: any) {
+                    onToast(String(err?.message || 'Setlist alınamadı'));
+                  } finally {
+                    setConcertBusy(false);
+                  }
+                }}
+                className="flex gap-2"
+              >
+                <input
+                  value={concertArtist}
+                  onChange={(e) => setConcertArtist(e.target.value)}
+                  placeholder="Sanatçı / Grup adı (ör. Mor ve Ötesi, Duman, Arctic Monkeys)..."
+                  className="flex-1 px-3 py-2 rounded-xl text-xs"
+                  style={{ background: 'var(--surface-2)', border: '1px solid var(--border)' }}
+                  required
+                />
+                <button
+                  type="submit"
+                  disabled={concertBusy}
+                  className="px-4 py-2 rounded-xl text-xs font-bold cursor-pointer"
+                  style={{ background: 'var(--accent)', color: 'var(--accent-ink)' }}
+                >
+                  {concertBusy ? 'Aranıyor...' : '🎸 Setlist Getir'}
+                </button>
+              </form>
+
+              {concertData && (
+                <div className="p-4 rounded-2xl space-y-3" style={{ background: 'var(--surface-2)', border: '1px solid var(--border)' }}>
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <div className="text-sm font-bold">🎸 {concertData.artist}</div>
+                      {concertData.venue && <div className="text-[11px]" style={{ color: 'var(--muted)' }}>{concertData.event_date} · {concertData.venue}</div>}
+                    </div>
+                    {concertData.songs?.length > 0 && (
+                      <button
+                        disabled={concertBusy}
+                        onClick={async () => {
+                          setConcertBusy(true);
+                          try {
+                            const r = await api.createConcertPlaylist(concertData.artist, concertData.songs);
+                            onToast(`🎵 Spotify'da ${r.added_tracks} şarkılık özel liste oluşturuldu!`);
+                            if (r.playlist_url) api.openExternal(r.playlist_url);
+                          } catch (err: any) {
+                            onToast(String(err?.message || 'Spotify listesi oluşturulamadı'));
+                          } finally {
+                            setConcertBusy(false);
+                          }
+                        }}
+                        className="px-3.5 py-1.5 rounded-xl text-xs font-bold cursor-pointer"
+                        style={{ background: '#1DB954', color: '#041208' }}
+                      >
+                        🎵 Spotify Playlist Oluştur
+                      </button>
+                    )}
+                  </div>
+                  {concertData.note && <div className="text-xs" style={{ color: 'var(--muted)' }}>ℹ️ {concertData.note}</div>}
+                  {concertData.songs?.length > 0 && (
+                    <ol className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 text-xs list-decimal list-inside">
+                      {concertData.songs.map((sg: string, idx: number) => (
+                        <li key={idx} className="px-2.5 py-1 rounded-lg truncate" style={{ background: 'var(--bg)' }}>{sg}</li>
+                      ))}
+                    </ol>
+                  )}
+                </div>
+              )}
             </div>
           )}
 

@@ -19,8 +19,9 @@ import { extractPlatformSizesAndColors, handleBoutiquesRoute } from "./boutiques
 import { handlePublicV105Routes, handleAuthedV105Routes, checkRateAlerts } from "./v10_5.js";
 import { handleAuthedV108Routes, resolveStoreWatchSize } from "./v10_8.js";
 import { handleAuthedV109Routes } from "./v10_9.js";
+import { handlePublicV110Routes, handleAuthedV110Routes } from "./v11_0.js";
 
-const VERSION = "10.9.0";
+const VERSION = "11.0.0";
 
 // #2.3 D1 tabanlı başarısız giriş deneme sınırı (sadece yanlış şifre sayılır, doğru girişte sıfırlanır)
 async function isLoginBlocked(db, ip) {
@@ -1591,6 +1592,8 @@ export default {
         return { id: pid, queued: true };
       });
       if (pub105) return pub105;
+      const pub110 = await handlePublicV110Routes(request, env, path, method);
+      if (pub110) return pub110;
       if (method === "GET" && path === "/api/health-status") {
         const u = await getCurrentUser(request, env.DB);
         if (!u && !isWorkerAuthorized(request, env)) {
@@ -2010,6 +2013,8 @@ export default {
           sendUserNtfyFn: sendUserNtfy,
         });
         if (v109Res) return v109Res;
+        const v110Res = await handleAuthedV110Routes(request, env, path, method, activeUser, visibleWs, json);
+        if (v110Res) return v110Res;
 
         // F-8.7 & F-9.3 + Z11: Tam Yerel JSON Yedek Dışa Aktarımı (gizli hediye bilgisi sızmaz, partner ürünleri ayrılır)
         if (method === "GET" && path === "/api/backup/export") {
