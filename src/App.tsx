@@ -46,6 +46,7 @@ import {
 import { api, isTauri } from './api';
 import { BoutiquesView } from './BoutiquesView';
 import { UnifiedHub } from './UnifiedHub';
+import { StyleStudioModal } from './StyleStudioModal';
 import { AuthGate } from './components/AuthGate';
 import { CompareModal } from './components/CompareModal';
 import { GamesHub } from './components/GamesHub';
@@ -725,6 +726,7 @@ export default function App() {
 
   const [stageVisibleCount, setStageVisibleCount] = useState(20);
   const [showUnifiedHub, setShowUnifiedHub] = useState(false);
+  const [showStyleStudio, setShowStyleStudio] = useState(false);
   const [renameDraft, setRenameDraft] = useState('');
   const [storeComplaint, setStoreComplaint] = useState<{ brand_name: string; score: number | null; complaint_count: number; solved_pct: number | null; url: string } | null>(null);
   const [matchedStoreSize, setMatchedStoreSize] = useState<{ store_host: string; size_label: string; fit_note: string } | null>(null);
@@ -1394,6 +1396,15 @@ export default function App() {
             </button>
 
             {/* F-11.1 / F-6.1 / K-4.5 Hayye Merkez (Takvim, Bildirim, Oyun, Bütçe, iOS Kestirme) */}
+            <button
+              type="button"
+              onClick={() => setShowStyleStudio(true)}
+              title="Stil Stüdyosu — Butik Kaydır & Kombinler"
+              className="w-8 h-8 sm:w-9 sm:h-9 rounded-full flex items-center justify-center cursor-pointer transition"
+              style={{ background: 'var(--surface-2)', border: '1px solid var(--border)', color: 'var(--accent)' }}
+            >
+              <Flame className="w-4 h-4" />
+            </button>
             <button
               type="button"
               onClick={() => setShowUnifiedHub(true)}
@@ -4677,7 +4688,8 @@ export default function App() {
               </div>
               <div className="grid grid-cols-2 gap-2.5">
                 {[
-                  { label: 'Hayye Merkez (Takvim/Oyun)', icon: Calendar, run: () => setShowUnifiedHub(true) },
+                  { label: 'Stil Stüdyosu (Kaydır & Kombin)', icon: Flame, run: () => setShowStyleStudio(true) },
+                  { label: 'Hayye Merkez (Takvim/Market)', icon: Calendar, run: () => setShowUnifiedHub(true) },
                   { label: 'Butikler & Mağazalar', icon: Store, run: () => setActiveTab('boutiques') },
                   { label: 'Sahne & Bilet', icon: Ticket, run: () => setActiveTab('stage') },
                   { label: 'Oyun Salonu (100₺)', icon: Gamepad2, run: () => setActiveTab('games') },
@@ -4726,9 +4738,18 @@ export default function App() {
       {showUnifiedHub && (
         <UnifiedHub folders={folders} onClose={() => setShowUnifiedHub(false)} onToast={notify} />
       )}
+      {showStyleStudio && (
+        <StyleStudioModal
+          products={products}
+          isAdmin={currentUser.role === 'admin'}
+          onClose={() => setShowStyleStudio(false)}
+          onToast={notify}
+          onRefreshProducts={loadAll}
+        />
+      )}
 
       {/* v9.3 + A2: Hayye Canlı Monogram Karakteri (modal açıkken gizlenir, içeriği kapatmaz) */}
-      {!selected && !showSettings && !showGuide && !showUnifiedHub && (() => {
+      {!selected && !showSettings && !showGuide && !showUnifiedHub && !showStyleStudio && (() => {
         const fakeHit = products.find((p) => p.discount_verdict?.status === 'INFLATED_FAKE' || p.legal_discount?.status === 'violation');
         const dipHit = products.find((p) => p.discount_verdict?.status === 'GENUINE_DIP' || p.discount_verdict?.status === 'GENUINE_DROP');
         let mood: MonogramMood = 'calm';

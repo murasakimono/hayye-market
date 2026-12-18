@@ -18,8 +18,9 @@ import { detectStockFromHtml, detectProductCategory, searchCategoryStores, isStr
 import { extractPlatformSizesAndColors, handleBoutiquesRoute } from "./boutiques.js";
 import { handlePublicV105Routes, handleAuthedV105Routes, checkRateAlerts } from "./v10_5.js";
 import { handleAuthedV108Routes, resolveStoreWatchSize } from "./v10_8.js";
+import { handleAuthedV109Routes } from "./v10_9.js";
 
-const VERSION = "10.8.0";
+const VERSION = "10.9.0";
 
 // #2.3 D1 tabanlı başarısız giriş deneme sınırı (sadece yanlış şifre sayılır, doğru girişte sıfırlanır)
 async function isLoginBlocked(db, ip) {
@@ -1989,6 +1990,26 @@ export default {
         if (v105Res) return v105Res;
         const v108Res = await handleAuthedV108Routes(request, env, path, method, activeUser, visibleWs, json);
         if (v108Res) return v108Res;
+        const v109Res = await handleAuthedV109Routes(request, env, path, method, activeUser, visibleWs, json, {
+          trackUrlFn: async (uRow, targetUrl, folderId, note) => {
+            const rates = await fetchMarketRates(env.DB);
+            const l1 = !isWafHost(targetUrl) ? await scrapeLayer1(targetUrl).catch(() => null) : null;
+            if (l1?.ok && l1.price_try > 0) {
+              const pid = await upsertProduct(env.DB, {
+                workspace_id: uRow.id, added_by: uRow.display_name, folder_id: folderId,
+                title: l1.title, image_url: l1.image_url, primary_url: targetUrl,
+                store_name: l1.store_name, seller_name: l1.store_name, price_try: l1.price_try,
+                usd_rate: rates.usd_try, source: l1.source, sizes: l1.sizes, color_variants: l1.color_variants,
+                in_stock: l1.in_stock ?? 1, stock_status: l1.stock_status || "in_stock", stock_note: l1.stock_note || "",
+                personal_note: note,
+              }, env);
+              return { id: pid, title: l1.title, price_try: l1.price_try };
+            }
+            return { queued: false };
+          },
+          sendUserNtfyFn: sendUserNtfy,
+        });
+        if (v109Res) return v109Res;
 
         // F-8.7 & F-9.3 + Z11: Tam Yerel JSON Yedek Dışa Aktarımı (gizli hediye bilgisi sızmaz, partner ürünleri ayrılır)
         if (method === "GET" && path === "/api/backup/export") {

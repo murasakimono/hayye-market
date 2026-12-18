@@ -734,4 +734,17 @@ export const api = {
     httpJson<{ ok: boolean; complaint: { store_host: string; brand_name: string; score: number | null; complaint_count: number; solved_pct: number | null; url: string } | null }>(
       `/api/store-complaints?host=${encodeURIComponent(host)}`
     ),
+
+  // v10.9.0 Faz C: N2 Butik Kaydır, N3 Kombin Stüdyosu, N5 İlayda'nın Zevki (Admin-Only)
+  getSwipeDeck: () => httpJson<{ ok: boolean; deck: any[]; taste: any }>('/api/swipe/deck'),
+  voteSwipe: (p: { item_key: string; store_host: string; title: string; price_try: number; image_url: string; url: string; tags?: string[]; decision: 'like' | 'pass' | 'super' }) =>
+    httpJson<{ ok: boolean; decision: string; tracked: boolean; match: boolean }>('/api/swipe/vote', { method: 'POST', body: JSON.stringify(p) }),
+  getSwipeMatches: () => httpJson<{ ok: boolean; likes: any[]; matches: any[] }>('/api/swipe/matches'),
+
+  getOutfits: () => httpJson<{ ok: boolean; outfits: any[] }>('/api/outfits'),
+  createOutfit: (p: { name: string; occasion?: string; season?: string; notes?: string; items: Array<{ product_id?: number; slot: string; title: string; image_url: string; price_try: number }> }) =>
+    httpJson<{ ok: boolean; id: number }>('/api/outfits', { method: 'POST', body: JSON.stringify(p) }),
+  deleteOutfit: (id: number) => httpJson<{ ok: boolean }>(`/api/outfits/${id}`, { method: 'DELETE' }),
+
+  getAdminPartnerTaste: () => httpJson<any>('/api/admin/partner-taste'),
 };
