@@ -1021,7 +1021,7 @@ async function scrapeLayer1(urlStr) {
         for (const it of items) {
           if (String(it?.["@type"] || "").includes("Product")) {
             if (!title && it.name) title = cleanProductTitle(it.name);
-            if (!imageUrl && it.image) imageUrl = Array.isArray(it.image) ? String(it.image[0] || "") : String(it.image?.url || it.image || "");
+            if (!imageUrl && it.image) imageUrl = extractImageUrl(it.image);
             const offerList = Array.isArray(it.offers) ? it.offers : it.offers ? [it.offers] : [];
             for (const ofr of offerList) {
               const p = Number(String(ofr?.price || ofr?.lowPrice || "").replace(",", "."));
@@ -1037,8 +1037,9 @@ async function scrapeLayer1(urlStr) {
       if (ogT) title = cleanProductTitle(ogT[1]);
     }
     if (!imageUrl) {
-      const ogI = html.match(/<meta[^>]+property=["']og:image["'][^>]+content=["']([^"']+)["']/i);
-      if (ogI) imageUrl = ogI[1];
+      const ogI = html.match(/<meta[^>]+property=["']og:image["'][^>]+content=["']([^"']+)["']/i)
+        || html.match(/<meta[^>]+content=["']([^"']+)["'][^>]+property=["']og:image["']/i);
+      if (ogI) imageUrl = extractImageUrl(ogI[1]);
     }
     if (priceTry === 0) {
       const pm = html.match(/<meta[^>]+(?:property|name)=["'](?:product:price:amount|og:price:amount|twitter:data1)["'][^>]+content=["']([^"']+)["']/i)
@@ -1057,6 +1058,33 @@ async function scrapeLayer1(urlStr) {
   } catch (e) {
     return { ok: false, waf_blocked: true, store_name: host, error: String(e?.message || e) };
   }
+}
+
+function extractImageUrl(raw) {
+  if (!raw) return "";
+  if (typeof raw === "string") {
+    const s = raw.trim();
+    if (s.startsWith("//")) return `https:${s}`;
+    if (s.startsWith("http://") || s.startsWith("https://")) return s;
+    return "";
+  }
+  if (Array.isArray(raw)) {
+    for (const el of raw) {
+      const u = extractImageUrl(el);
+      if (u) return u;
+    }
+    return "";
+  }
+  if (typeof raw === "object") {
+    return (
+      extractImageUrl(raw.contentUrl) ||
+      extractImageUrl(raw.url) ||
+      extractImageUrl(raw.src) ||
+      extractImageUrl(raw.image) ||
+      ""
+    );
+  }
+  return "";
 }
 
 function cleanStoreName(raw, urlStr = "") {
@@ -1135,7 +1163,7 @@ async function upsertProduct(db, data, env = null) {
       .prepare(`UPDATE products SET
         updated_at = ?1,
         title = CASE WHEN ?2 != '' AND (title = '' OR title LIKE 'http%' OR title LIKE '%taranıyor%' OR length(title) < 4) THEN ?2 ELSE title END,
-        image_url = CASE WHEN ?3 != '' AND image_url = '' THEN ?3 ELSE image_url END,
+        image_url = CASE WHEN ?3 LIKE 'http%' AND (image_url = '' OR image_url NOT LIKE 'http%') THEN ?3 ELSE image_url END,
         last_scrape_status = COALESCE(?4, last_scrape_status),
         last_scrape_at = ?1,
         last_scrape_source = COALESCE(?5, last_scrape_source),
