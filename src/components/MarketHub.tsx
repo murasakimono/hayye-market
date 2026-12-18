@@ -487,7 +487,7 @@ export const MarketHub: React.FC<Props> = ({ onToast }) => {
               value={addSym}
               onChange={(e) => setAddSym(e.target.value)}
               onKeyDown={(e) => e.key === 'Enter' && handleAddSymbol()}
-              placeholder="Hisse ekle (THYAO)"
+              placeholder="Hisse (THYAO)"
               className="w-32 bg-transparent text-xs font-mono-num focus:outline-none uppercase"
               style={{ color: 'var(--ink)' }}
             />
@@ -569,11 +569,12 @@ export const MarketHub: React.FC<Props> = ({ onToast }) => {
               <text x="326" y="26" fill="#94A3B8" fontSize="10">↑ Güven / Temel</text>
 
               {/* Küreler */}
-              {visibleStocks.filter((s) => s.price_try > 0).map((s) => {
+              {visibleStocks.filter((s) => s.price_try > 0).map((s, idx) => {
                 const cx = 320 + (Math.max(-95, Math.min(95, s.tech_score)) / 100) * 285;
-                // Y ekseni: temel puan varsa temel, yoksa güven (25..86 -> +y)
-                const yMetric = s.fund_score !== 0 ? s.fund_score : (s.confidence - 50) * 2.2;
-                const cy = 170 - (Math.max(-90, Math.min(90, yMetric)) / 100) * 140;
+                // Y ekseni: temel puan varsa temel, yoksa güven + çakışma önleyici sabit dağıtım
+                const jitter = ((idx * 37) % 5 - 2) * 14;
+                const yMetric = s.fund_score !== 0 ? s.fund_score : (s.confidence - 50) * 2.2 + jitter;
+                const cy = 170 - (Math.max(-88, Math.min(88, yMetric)) / 100) * 138;
                 const lc = labelColor(s.label);
                 const isWatch = s.watched || s.in_portfolio;
                 const isCand = s.is_candidate;

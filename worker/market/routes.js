@@ -132,10 +132,12 @@ export async function runMarketScoringBatch(db, range = "2y", limit = 42) {
     const fetched = await fetchYahooDailyBars("XU100", range).catch(() => []);
     if (fetched.length) await upsertBars(db, xu.id, fetched);
     bistBars = (
-      await db.prepare("SELECT bar_date, close, adj_close FROM mk_bars WHERE instrument_id = ?1 ORDER BY bar_date ASC LIMIT 600")
-        .bind(xu.id)
-        .all()
-    ).results || [];
+      (
+        await db.prepare("SELECT bar_date, close, adj_close FROM mk_bars WHERE instrument_id = ?1 ORDER BY bar_date DESC LIMIT 260")
+          .bind(xu.id)
+          .all()
+      ).results || []
+    ).reverse();
   }
   const bistClose = bistBars.length ? Number(bistBars[bistBars.length - 1].close) : 0;
 
@@ -159,10 +161,12 @@ export async function runMarketScoringBatch(db, range = "2y", limit = 42) {
     }
 
     const bars = (
-      await db.prepare("SELECT * FROM mk_bars WHERE instrument_id = ?1 ORDER BY bar_date ASC LIMIT 300")
-        .bind(st.id)
-        .all()
-    ).results || [];
+      (
+        await db.prepare("SELECT * FROM mk_bars WHERE instrument_id = ?1 ORDER BY bar_date DESC LIMIT 260")
+          .bind(st.id)
+          .all()
+      ).results || []
+    ).reverse();
     if (bars.length < 20) continue;
 
     const prevSig = await db
