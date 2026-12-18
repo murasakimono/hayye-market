@@ -25,6 +25,7 @@ export const UnifiedHub: React.FC<Props> = ({ folders, onClose, onToast, initial
   const [raDir, setRaDir] = useState<'below' | 'above'>('below');
   const [raThresh, setRaThresh] = useState('');
   const [evds, setEvds] = useState<{ live: boolean; tufe_yoy_pct: number; monthly_pct: number; period: string } | null>(null);
+  const [tgCode, setTgCode] = useState<{ code: string; command: string } | null>(null);
   const [shortcut, setShortcut] = useState<{ api_key: string; endpoint: string } | null>(null);
   const [loading, setLoading] = useState(false);
 
@@ -152,11 +153,58 @@ export const UnifiedHub: React.FC<Props> = ({ folders, onClose, onToast, initial
             </div>
           )}
 
-          {/* 2. Bildirim Merkezi */}
+          {/* 2. Bildirim Merkezi + Telegram Bot Bağlantısı */}
           {!loading && tab === 'alerts' && (
-            <div className="space-y-2">
+            <div className="space-y-3">
+              <div className="p-3.5 rounded-2xl space-y-2" style={{ background: 'var(--surface-2)', border: '1px solid var(--border)' }}>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <div className="text-xs font-bold">🤖 Telegram Botu (@HayyeMarketBot)</div>
+                    <div className="text-[11px]" style={{ color: 'var(--muted)' }}>
+                      Bota herhangi bir ürün linki atınca otomatik listene eklenir, indirim & stok bildirimleri gelir.
+                    </div>
+                  </div>
+                  <button
+                    onClick={async () => {
+                      try {
+                        const r = await api.createTelegramLinkCode();
+                        setTgCode({ code: r.code, command: r.command });
+                        onToast('10 dakikalık bağlama kodu üretildi ✓');
+                      } catch (e: any) {
+                        onToast(String(e?.message || 'Kod üretilemedi'));
+                      }
+                    }}
+                    className="px-3 py-1.5 rounded-xl text-xs font-bold cursor-pointer"
+                    style={{ background: '#229ED9', color: '#fff' }}
+                  >
+                    Telegram Bağla
+                  </button>
+                </div>
+                {tgCode && (
+                  <div className="flex flex-wrap items-center gap-2 pt-1">
+                    <code className="px-2.5 py-1 rounded-lg text-xs font-mono-num" style={{ background: 'var(--bg)' }}>
+                      {tgCode.command}
+                    </code>
+                    <button
+                      onClick={() => api.openExternal(`https://t.me/HayyeMarketBot?start=${encodeURIComponent(tgCode.code)}`)}
+                      className="px-3 py-1 rounded-lg text-xs font-bold cursor-pointer"
+                      style={{ background: 'var(--accent)', color: 'var(--accent-ink)' }}
+                    >
+                      @HayyeMarketBot’ta Aç & Bağla ↗
+                    </button>
+                    <button
+                      onClick={() => { navigator.clipboard.writeText(tgCode.command); onToast('Komut kopyalandı'); }}
+                      className="px-2.5 py-1 rounded-lg text-xs cursor-pointer"
+                      style={{ background: 'var(--bg)', border: '1px solid var(--border)' }}
+                    >
+                      Kopyala
+                    </button>
+                  </div>
+                )}
+              </div>
+
               {notifs.length === 0 ? (
-                <div className="text-xs text-center py-8" style={{ color: 'var(--muted)' }}>Henüz kaydedilmiş bildirim geçmişi yok.</div>
+                <div className="text-xs text-center py-6" style={{ color: 'var(--muted)' }}>Henüz kaydedilmiş bildirim geçmişi yok.</div>
               ) : (
                 notifs.map((n) => (
                   <div key={n.id} className="p-3 rounded-2xl space-y-0.5" style={{ background: 'var(--surface-2)', border: '1px solid var(--border)' }}>
