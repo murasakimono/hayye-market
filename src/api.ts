@@ -635,4 +635,19 @@ export const api = {
     httpJson<{ ok: boolean }>(`/api/auth/invites/${encodeURIComponent(code)}/close`, { method: 'POST' }),
   updateSubscription: (id: number, body: { billing_cycle?: string; renewal_date?: string }) =>
     httpJson<{ ok: boolean }>(`/api/subscriptions/${id}`, { method: 'PATCH', body: JSON.stringify(body) }),
+  findProductStores: (productId: number) =>
+    httpJson<{ ok: boolean; category: string; added: number; queued_waf: number; message: string }>(
+      `/api/products/${productId}/find-stores`,
+      { method: 'POST' }
+    ),
+  addProductOfferUrl: (productId: number, url: string) =>
+    httpJson<{ ok: boolean; message: string; queued?: boolean }>(
+      `/api/products/${productId}/add-offer-url`,
+      { method: 'POST', body: JSON.stringify({ url }) }
+    ),
+  lookupBarcode: (code: string) =>
+    httpJson<{ ok: boolean; code: string; query?: string; source?: string; error?: string }>(
+      '/api/barcode/lookup',
+      { method: 'POST', body: JSON.stringify({ code }) }
+    ),
 };

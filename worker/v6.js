@@ -1,5 +1,6 @@
 // Hayye Market v6.0.0 — Kasa & Piyasa, Portföy, Piyasa İddiası, Abonelik Bekçisi, Kargo Merkezi, Profil/Durum Duvarı & En İyi Av Oylaması
 import { sendWebPushToUser } from "./webpush.js";
+import { runAI } from "./market/v91.js";
 
 function addMonthsClamped(year, month0, day, deltaMonths) {
   const targetM = month0 + deltaMonths;
@@ -723,13 +724,40 @@ export async function handleV6Routes(request, env, path, method, user, json) {
     return json({ ok: true, prefs: clean });
   }
 
-  // 13. Gemini Vision Görsel Ürün Tanıma (yazısız fotoğraflar için)
+  // 13. Anahtarsız Fotoğraftan Ürün Tanıma (Cloudflare Workers AI Vision öncelikli, opsiyonel Gemini 2.5 Flash)
   if (path === "/api/vision/identify" && method === "POST") {
     const b = await request.json();
     const apiKey = String(b.gemini_key || env.GEMINI_API_KEY || "").trim();
     const imageB64 = String(b.image_base64 || "").replace(/^data:image\/[a-z+]+;base64,/i, "");
-    if (!apiKey) return json({ error: "Gemini API anahtarı gerekli (ücretsiz Google AI Studio anahtarı)." }, 400);
     if (!imageB64) return json({ error: "Görsel verisi boş." }, 400);
+
+    // 1. Önce yerleşik Cloudflare Workers AI Vision (hiç API key gerekmez, günlük 150 çağrı bütçeli!)
+    if (!apiKey && env.AI) {
+      try {
+        const bin = atob(imageB64);
+        const bytes = new Array(bin.length);
+        for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+        const aiRes = await runAI(
+          env,
+          "@cf/meta/llama-3.2-11b-vision-instruct",
+          {
+            image: bytes,
+            prompt:
+              "Bu görseldeki ana ürünü (marka, model, renk, kategori) Türkiye e-ticaret aramasında en iyi sonuç verecek şekilde kısa tek satır Türkçe/İngilizce yaz. Sadece ürün adını döndür.",
+            max_tokens: 80,
+          },
+          { estNeurons: 80 }
+        );
+        const txt = String(aiRes?.response || aiRes?.description || "").replace(/\s+/g, " ").trim();
+        if (txt && txt.length >= 3) {
+          return json({ ok: true, query: txt.slice(0, 100), engine: "workers_ai" });
+        }
+      } catch {}
+    }
+
+    if (!apiKey) {
+      return json({ error: "Workers AI Vision yanıt veremedi (günlük bütçe dolmuş olabilir veya görsel çok büyük)." }, 502);
+    }
     try {
       const gr = await fetch(
         `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(apiKey)}`,
@@ -749,10 +777,50 @@ export async function handleV6Routes(request, env, path, method, user, json) {
       const gj = await gr.json();
       const text = String(gj?.candidates?.[0]?.content?.parts?.[0]?.text || "").replace(/\s+/g, " ").trim();
       if (!text) return json({ error: gj?.error?.message || "Ürün tanınamadı." }, 502);
-      return json({ ok: true, query: text.slice(0, 100) });
+      return json({ ok: true, query: text.slice(0, 100), engine: "gemini" });
     } catch (e) {
       return json({ error: String(e) }, 502);
     }
+  }
+
+  // 13b. Barkod (EAN-13 / UPC) Ürün Adı Çözümleyici (Kozmetik / Gıda / Elektronik)
+  if (path === "/api/barcode/lookup" && method === "POST") {
+    const b = await request.json();
+    const code = String(b.code || "").replace(/[^0-9]/g, "").slice(0, 20);
+    if (code.length < 8) return json({ error: "Geçerli bir barkod numarası girin (en az 8 rakam)." }, 400);
+    // 1. OpenBeautyFacts (kozmetik) + OpenFoodFacts + OpenProductsFacts
+    for (const host of ["world.openbeautyfacts.org", "world.openproductsfacts.org", "world.openfoodfacts.org"]) {
+      try {
+        const r = await fetch(`https://${host}/api/v2/product/${code}.json`, {
+          headers: { "User-Agent": "HayyeMarket/10.1" },
+        });
+        if (r.ok) {
+          const j = await r.json();
+          const p = j?.product;
+          const name = String(p?.product_name_tr || p?.product_name || "").trim();
+          const brand = String(p?.brands || "").split(",")[0].trim();
+          if (name.length >= 3) {
+            const full = brand && !name.toLowerCase().includes(brand.toLowerCase()) ? `${brand} ${name}` : name;
+            return json({ ok: true, code, query: full.slice(0, 100), source: host });
+          }
+        }
+      } catch {}
+    }
+    // 2. Yedek: DuckDuckGo barkod başlık araması
+    try {
+      const r = await fetch(`https://html.duckduckgo.com/html/?q=${encodeURIComponent(code)}`, {
+        headers: { "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)" },
+      });
+      if (r.ok) {
+        const html = await r.text();
+        const m = html.match(/class="result__a"[^>]*>([\s\S]*?)<\/a>/i);
+        if (m) {
+          const title = m[1].replace(/<[^>]+>/g, "").replace(/\s*[-|–]\s*(?:Trendyol|Hepsiburada|Amazon|Gratis|Watsons).*$/i, "").replace(/\s+/g, " ").trim();
+          if (title.length >= 5) return json({ ok: true, code, query: title.slice(0, 100), source: "web" });
+        }
+      }
+    } catch {}
+    return json({ ok: false, code, error: "Barkod kayıtlı veritabanlarında bulunamadı; fotoğrafı AI ile taratabilirsin." });
   }
 
   // 14. Mağaza Sağlık Paneli (sadece admin — hangi mağaza/katman ne kadar sağlıklı taranıyor)

@@ -405,6 +405,35 @@ function extractUniversalProduct(pageUrl) {
     }
   }
 
+  // 6. 3 Seviyeli Gerçek DOM Stok Tespiti (in_stock | low_stock | out_of_stock)
+  let inStock = 1;
+  let stockStatus = "in_stock";
+  let stockNote = "";
+  const bodyTop = (document.body?.innerText || "").slice(0, 6000);
+  const allBtns = Array.from(document.querySelectorAll("button, a, [role='button']"));
+  const hasActiveAddBtn = allBtns.some((el) => {
+    const t = (el.innerText || "").trim();
+    if (!/sepete ekle|add to cart|hemen al|satın al/i.test(t)) return false;
+    const st = getComputedStyle(el);
+    return st.display !== "none" && st.visibility !== "hidden" && !el.disabled && el.getAttribute("aria-disabled") !== "true";
+  });
+  const outBtn = allBtns.find((el) => /gelince haber ver|stoklar tükendi|stokta yok|stok yok|tükendi|satışta değil|bitti/i.test((el.innerText || "").trim()));
+  const outMatch = bodyTop.match(/(stoklar\s+tükendi|gelince\s+haber\s+ver|stokta\s+yok|stok\s+yok|ürün\s+tükendi|satışta\s+değil)/i);
+  const allSizesOut = sizes.length > 0 && sizes.every((s) => !s.in_stock);
+
+  if ((!hasActiveAddBtn && (outBtn || outMatch)) || allSizesOut) {
+    inStock = 0;
+    stockStatus = "out_of_stock";
+    stockNote = (outMatch?.[1] || outBtn?.innerText || "Stok Tükendi").trim().slice(0, 40);
+  } else {
+    const lowMatch = bodyTop.match(/\b(son\s+\d{1,2}\s+(?:ürün|adet)|tükenmek\s+üzere|tükeniyor)\b/i);
+    if (lowMatch) {
+      stockStatus = "low_stock";
+      const lbl = lowMatch[1].trim();
+      stockNote = lbl.charAt(0).toUpperCase() + lbl.slice(1);
+    }
+  }
+
   return {
     ok: priceTry > 0 || Boolean(title),
     title,
@@ -413,6 +442,9 @@ function extractUniversalProduct(pageUrl) {
     store_name: host,
     url: pageUrl,
     sizes,
+    in_stock: inStock,
+    stock_status: stockStatus,
+    stock_note: stockNote,
     source: "brave_extension",
   };
 }

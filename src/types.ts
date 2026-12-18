@@ -27,6 +27,8 @@ export interface RetailOffer {
   price_try: number;
   shipping_try: number;
   in_stock: boolean;
+  stock_status?: 'in_stock' | 'low_stock' | 'out_of_stock' | string;
+  stock_note?: string;
   url: string;
   trust_score: number;
   trust_reasons: TrustFactor[];
@@ -113,6 +115,9 @@ export interface ProductDetail {
   quick_checkout_url: string | null;
   unit_price: UnitPriceInfo | null;
   best_new_try: number;
+  stock_status?: 'in_stock' | 'low_stock' | 'out_of_stock' | string;
+  stock_note?: string;
+  in_stock_offers_count?: number;
   best_used_try: number | null;
   used_median_try: number | null;
   avg_trust_score: number;

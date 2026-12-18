@@ -14,8 +14,9 @@ import { handlePublicV8Routes, handleV8Routes } from "./v8.js";
 import { handleMarketRoutes, runMarketScoringBatch } from "./market/routes.js";
 import { refreshMarketNews, refreshIpoRunway, refreshFundamentals } from "./market/v91.js";
 import { generateMorningBrief, evaluateMatureOutcomes, maybeAutoTuneWeights } from "./market/v92.js";
+import { detectStockFromHtml, detectProductCategory, searchCategoryStores } from "./store_matcher.js";
 
-const VERSION = "10.0.0";
+const VERSION = "10.1.0";
 
 // #2.3 D1 tabanlı başarısız giriş deneme sınırı (sadece yanlış şifre sayılır, doğru girişte sıfırlanır)
 async function isLoginBlocked(db, ip) {
@@ -153,7 +154,7 @@ const CORS_HEADERS = {
 };
 
 const STATIC_SECURITY_HEADERS = {
-  "Content-Security-Policy": "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' https: data: blob:; connect-src 'self' https://hayyemarket.com https://www.hayyemarket.com http://127.0.0.1:47821 https://ntfy.sh; frame-ancestors 'none'",
+  "Content-Security-Policy": "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' https: data: blob:; connect-src 'self' https://hayyemarket.com https://www.hayyemarket.com http://127.0.0.1:47821 https://ntfy.sh https://api.ocr.space; frame-ancestors 'none'",
   "X-Content-Type-Options": "nosniff",
   "Referrer-Policy": "strict-origin-when-cross-origin",
   "X-Frame-Options": "DENY",
@@ -838,13 +839,32 @@ async function listProducts(db, user) {
 
     const offers = rawOffers.map((o) => {
       const sc = scoreOffer(o.store_name, o.seller_name, Number(o.price_try), median, isFake);
+      const stStatus = o.stock_status || (Number(o.in_stock ?? 1) === 0 ? "out_of_stock" : "in_stock");
       return {
         id: o.id, product_id: o.product_id, store_name: o.store_name, seller_name: o.seller_name,
         price_try: Number(o.price_try), shipping_try: Number(o.shipping_try || 0),
-        in_stock: Boolean(o.in_stock), url: o.url,
+        in_stock: stStatus !== "out_of_stock",
+        stock_status: stStatus,
+        stock_note: o.stock_note || "",
+        url: o.url,
         trust_score: sc.trust_score, trust_reasons: sc.trust_reasons, updated_at: o.updated_at,
       };
     });
+    const inStockOffers = offers.filter((o) => o.stock_status !== "out_of_stock");
+    const lowStockOffer = offers.find((o) => o.stock_status === "low_stock");
+    const outStockOffer = offers.find((o) => o.stock_status === "out_of_stock");
+    const productStockStatus =
+      offers.length > 0 && inStockOffers.length === 0
+        ? "out_of_stock"
+        : lowStockOffer
+        ? "low_stock"
+        : "in_stock";
+    const productStockNote =
+      productStockStatus === "out_of_stock"
+        ? outStockOffer?.stock_note || "Stok Tükendi"
+        : productStockStatus === "low_stock"
+        ? lowStockOffer?.stock_note || "Tükeniyor"
+        : "";
 
     const rawUsed = usedByP.get(p.id) || [];
     const usedPrices = rawUsed.map((u) => Number(u.price_try)).filter((v) => v > 0).sort((a, b) => a - b);
@@ -887,6 +907,9 @@ async function listProducts(db, user) {
       quick_checkout_url: p.quick_checkout_url || null,
       unit_price: detectUnitPrice(p.title, bestNew),
       best_new_try: bestNew,
+      stock_status: productStockStatus,
+      stock_note: productStockNote,
+      in_stock_offers_count: inStockOffers.length,
       best_used_try: bestUsed,
       used_median_try: usedMedian,
       avg_trust_score: avgTrust,
@@ -968,7 +991,7 @@ function cleanProductTitle(raw) {
   let s = decodeHtml(raw);
   if (!s) return "";
   s = s
-    .replace(/\s*[-|–—]\s*(?:Trendyol|Hepsiburada|Amazon\.com\.tr|N11|Akakçe|Pazarama|İdefix|Boyner|Sephora|Gratis|Watsons|Online\s+Satın\s+Al|En\s+Ucuz\s+Fiyat[ıi]?)\b.*$/i, "")
+    .replace(/\s*[-|–—]\s*(?:Trendyol|Hepsiburada|Amazon\.com\.tr|N11|Akakçe|Pazarama|İdefix|Boyner|Sephora|Gratis|Watsons|Online\s+Satın\s+Al|En\s+Ucuz\s+Fiyat[ıi]?|Fiyat[ıi])\b.*$/i, "")
     .replace(/\s*(?:Fiyat[ıi],?\s*Yorumlar[ıi]?|Fiyatlar[ıi]\s*ve\s*Modelleri)\b.*$/i, "")
     .replace(/!{2,}/g, "")
     .replace(/[\u{1F525}\u{1F6D2}\u{26A1}\u{1F4A5}]+/gu, "")
@@ -1000,10 +1023,14 @@ async function scrapeLayer1(urlStr) {
               size: String(v.title), in_stock: v.available !== false,
               variant_id: String(v.id || ""), cart_url: v.id ? `${u.origin}/cart/${v.id}:1` : null,
             }));
+          const anyAvailable = variants.length === 0 || variants.some((v) => v.available !== false);
           return {
             ok: true, waf_blocked: false, title: cleanProductTitle(prod.title),
             image_url: prod.image?.src || prod.images?.[0]?.src || "",
             price_try: priceTry, list_price_try: listPriceTry, store_name: host, sizes, source: "shopify_json",
+            in_stock: anyAvailable ? 1 : 0,
+            stock_status: anyAvailable ? "in_stock" : "out_of_stock",
+            stock_note: anyAvailable ? "" : "Tükendi",
           };
         }
       }
@@ -1029,6 +1056,7 @@ async function scrapeLayer1(urlStr) {
     let title = "";
     let imageUrl = "";
     let priceTry = 0;
+    let bestLdOffer = null;
     const ldRegex = /<script[^>]+type=["']application\/ld\+json["'][^>]*>([\s\S]*?)<\/script>/gi;
     let lm;
     while ((lm = ldRegex.exec(html)) !== null) {
@@ -1041,8 +1069,12 @@ async function scrapeLayer1(urlStr) {
             if (!imageUrl && it.image) imageUrl = extractImageUrl(it.image);
             const offerList = Array.isArray(it.offers) ? it.offers : it.offers ? [it.offers] : [];
             for (const ofr of offerList) {
+              if (!bestLdOffer) bestLdOffer = ofr;
               const p = Number(String(ofr?.price || ofr?.lowPrice || "").replace(",", "."));
-              if (p > 0 && (priceTry === 0 || p < priceTry)) priceTry = p;
+              if (p > 0 && (priceTry === 0 || p < priceTry)) {
+                priceTry = p;
+                bestLdOffer = ofr;
+              }
             }
           }
         }
@@ -1065,10 +1097,12 @@ async function scrapeLayer1(urlStr) {
       if (pm) priceTry = parseTrPrice(pm[1].replace(/<[^>]+>/g, "")) || 0;
     }
     if (priceTry > 0) {
+      const stockInfo = detectStockFromHtml(html, bestLdOffer);
       return {
         ok: true, waf_blocked: false, title: title || host,
         image_url: imageUrl.startsWith("//") ? `https:${imageUrl}` : imageUrl,
         price_try: priceTry, store_name: host, sizes: [], source: "cloud_layer1",
+        ...stockInfo,
       };
     }
     return { ok: false, waf_blocked: false, title: title || host, store_name: host, error: "Tarayıcı render gerekli" };
@@ -1122,7 +1156,7 @@ async function resolveAutoFolderId(db, workspaceId, folderId, title, urlStr) {
   if (folderId && folderId !== 1) return folderId;
   const hay = `${title || ""} ${urlStr || ""}`.toLowerCase();
   let targetKeywords = [];
-  if (/kazak|tişört|sweat|hoodie|ceket|mont|pantolon|jean|elbise|ayakkabı|sneaker|zara|bershka|stradivarius|pullandbear|weswear|mango|h&m|nike|adidas|mavi/.test(hay)) {
+  if (/kazak|tişört|tisort|tshirt|bluz|eşofman|esofman|sweat|hoodie|ceket|mont|pantolon|jean|elbise|etek|gömlek|hırka|ayakkabı|sneaker|zara|bershka|stradivarius|pullandbear|weswear|itsbasic|hiccup|mango|h&m|nike|adidas|mavi/.test(hay)) {
     targetKeywords = ["giyim", "inditex", "moda"];
   } else if (/parfüm|sephora|gratis|watsons|krem|serum|makyaj|ruj|rimel|şampuan|kozmetik/.test(hay)) {
     targetKeywords = ["kozmetik", "bakım"];
@@ -1141,20 +1175,23 @@ async function resolveAutoFolderId(db, workspaceId, folderId, title, urlStr) {
   return hit ? Number(hit.id) : folderId || 1;
 }
 
-async function insertOffer(db, pid, storeName, sellerName, priceTry, url, nowIso = new Date().toISOString()) {
+async function insertOffer(db, pid, storeName, sellerName, priceTry, url, nowIso = new Date().toISOString(), stock = {}) {
   const pr = Number(priceTry || 0);
   if (!pid || pr <= 0) return;
   const cleanStore = cleanStoreName(storeName, url);
   const cleanSeller = cleanStoreName(sellerName || cleanStore, url);
+  const stockStatus = stock?.stock_status || (stock?.in_stock === 0 || stock?.in_stock === false ? "out_of_stock" : "in_stock");
+  const inStockInt = stockStatus === "out_of_stock" ? 0 : 1;
+  const stockNote = String(stock?.stock_note || "").slice(0, 60);
   await db
     .prepare("DELETE FROM offers WHERE product_id = ?1 AND lower(ltrim(store_name, '/')) = lower(?2)")
     .bind(pid, cleanStore)
     .run();
   await db
     .prepare(
-      "INSERT INTO offers (product_id, store_name, seller_name, price_try, shipping_try, in_stock, url, updated_at) VALUES (?1, ?2, ?3, ?4, 0, 1, ?5, ?6)"
+      "INSERT INTO offers (product_id, store_name, seller_name, price_try, shipping_try, in_stock, stock_status, stock_note, url, updated_at) VALUES (?1, ?2, ?3, ?4, 0, ?5, ?6, ?7, ?8, ?9)"
     )
-    .bind(pid, cleanStore, cleanSeller, pr, url || "", nowIso)
+    .bind(pid, cleanStore, cleanSeller, pr, inStockInt, stockStatus, stockNote, url || "", nowIso)
     .run();
 }
 
@@ -1162,38 +1199,49 @@ async function upsertProduct(db, data, env = null) {
   const {
     workspace_id = 1, added_by = "Metehan", folder_id, title, image_url, primary_url,
     store_name, seller_name, price_try, usd_rate, source, sizes, scrape_status, scrape_source,
+    in_stock = 1, stock_status = "in_stock", stock_note = "", personal_note = "",
   } = data;
   const now = new Date().toISOString();
-  const modelCode = extractModelCode(title);
+  const cleanTitle = title ? cleanProductTitle(title) : "";
+  const modelCode = extractModelCode(cleanTitle);
   const existing = primary_url
-    ? await db.prepare("SELECT id, title, target_price_try FROM products WHERE primary_url = ?1 AND workspace_id = ?2 AND primary_url != ''")
+    ? await db.prepare("SELECT id, title, folder_id, target_price_try FROM products WHERE primary_url = ?1 AND workspace_id = ?2 AND primary_url != ''")
         .bind(primary_url, workspace_id).first()
     : null;
 
   let prevBest = 0;
+  let prevStockStatus = null;
   let pid;
   if (existing?.id) {
     pid = existing.id;
-    const prevO = await db.prepare("SELECT MIN(price_try) as m FROM offers WHERE product_id = ?1 AND price_try > 0").bind(pid).first();
+    const prevO = await db.prepare("SELECT MIN(price_try) as m, MAX(in_stock) as st FROM offers WHERE product_id = ?1 AND price_try > 0").bind(pid).first();
     prevBest = Number(prevO?.m || 0);
+    if (prevO?.st != null) prevStockStatus = Number(prevO.st) === 0 ? "out_of_stock" : "in_stock";
+    // Kısa link (ty.gl vb.) ilk eklemede Genel'e düştüyse başlık gelince doğru klasöre taşı
+    let nextFolderId = existing.folder_id;
+    if (cleanTitle && Number(existing.folder_id || 1) === 1) {
+      nextFolderId = await resolveAutoFolderId(db, workspace_id, 1, cleanTitle, primary_url);
+    }
     await db
       .prepare(`UPDATE products SET
         updated_at = ?1,
-        title = CASE WHEN ?2 != '' AND (title = '' OR title LIKE 'http%' OR title LIKE '%taranıyor%' OR length(title) < 4) THEN ?2 ELSE title END,
+        folder_id = ?8,
+        title = CASE WHEN ?2 != '' AND (title = '' OR title LIKE 'http%' OR title LIKE '%taranıyor%' OR title LIKE '%- Fiyatı%' OR length(title) < 4) THEN ?2 ELSE title END,
         image_url = CASE WHEN ?3 LIKE 'http%' AND (image_url = '' OR image_url NOT LIKE 'http%') THEN ?3 ELSE image_url END,
         last_scrape_status = COALESCE(?4, last_scrape_status),
         last_scrape_at = ?1,
         last_scrape_source = COALESCE(?5, last_scrape_source),
-        model_code = CASE WHEN model_code = '' THEN ?6 ELSE model_code END
+        model_code = CASE WHEN model_code = '' THEN ?6 ELSE model_code END,
+        personal_note = CASE WHEN ?9 != '' THEN ?9 ELSE personal_note END
         WHERE id = ?7`)
-      .bind(now, title || "", image_url || "", scrape_status || "ok", scrape_source || source || "", modelCode, pid)
+      .bind(now, cleanTitle, image_url || "", scrape_status || "ok", scrape_source || source || "", modelCode, pid, nextFolderId, String(personal_note || "").slice(0, 200))
       .run();
   } else {
-    const autoFolder = await resolveAutoFolderId(db, workspace_id, folder_id || 1, title, primary_url);
+    const autoFolder = await resolveAutoFolderId(db, workspace_id, folder_id || 1, cleanTitle, primary_url);
     const res = await db
-      .prepare(`INSERT INTO products (workspace_id, added_by, folder_id, title, image_url, primary_url, updated_at, last_scrape_status, last_scrape_at, last_scrape_source, model_code)
-                VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?7, ?9, ?10)`)
-      .bind(workspace_id, added_by, autoFolder, title || "Takip Edilen Ürün", image_url || "", primary_url || "", now, scrape_status || "ok", scrape_source || source || "", modelCode)
+      .prepare(`INSERT INTO products (workspace_id, added_by, folder_id, title, image_url, primary_url, updated_at, last_scrape_status, last_scrape_at, last_scrape_source, model_code, personal_note)
+                VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?7, ?9, ?10, ?11)`)
+      .bind(workspace_id, added_by, autoFolder, cleanTitle || "Takip Edilen Ürün", image_url || "", primary_url || "", now, scrape_status || "ok", scrape_source || source || "", modelCode, String(personal_note || "").slice(0, 200))
       .run();
     pid = res.meta?.last_row_id;
   }
@@ -1219,7 +1267,23 @@ async function upsertProduct(db, data, env = null) {
 
   if (price_try > 0 && pid) {
     const cleanStore = cleanStoreName(store_name, primary_url);
-    await insertOffer(db, pid, cleanStore, seller_name || cleanStore, price_try, primary_url || "", now);
+    const effStockStatus = stock_status || (in_stock === 0 || in_stock === false ? "out_of_stock" : "in_stock");
+    await insertOffer(db, pid, cleanStore, seller_name || cleanStore, price_try, primary_url || "", now, {
+      in_stock,
+      stock_status: effStockStatus,
+      stock_note,
+    });
+    // Stok geri geldi veya son birkaç ürün kaldı bildirimleri
+    if (prevStockStatus === "out_of_stock" && effStockStatus !== "out_of_stock") {
+      const ttl = `🎉 STOĞA GELDİ: ${cleanTitle || existing?.title}`;
+      const msg = `${cleanStore} stoğa geri döndü! Güncel fiyat: ${price_try.toLocaleString("tr-TR")} ₺`;
+      await sendAlerts(db, workspace_id, ttl, msg, primary_url);
+      await sendUserNtfy(db, workspace_id, ttl, msg, ["tada", "fire"], "price_drop", env);
+    } else if (prevStockStatus === "in_stock" && effStockStatus === "low_stock") {
+      const ttl = `⚠️ TÜKENİYOR (${stock_note || "Son ürünler"}): ${cleanTitle || existing?.title}`;
+      const msg = `${cleanStore} — ${price_try.toLocaleString("tr-TR")} ₺`;
+      await sendUserNtfy(db, workspace_id, ttl, msg, ["warning"], "price_drop", env);
+    }
     // V2: Fiyat değişmediyse son 24 saat içinde gereksiz tekrar satırı yazma
     const lastHist = await db
       .prepare("SELECT price_try, ts FROM price_history WHERE product_id = ?1 ORDER BY id DESC LIMIT 1")
@@ -1443,7 +1507,17 @@ export default {
         if (b.ok && b.result) {
           const rates = await fetchMarketRates(env.DB);
           const wsId = Number(jobPayload.workspace_id || 1);
-          if (jobRow?.kind === "scrape_url" || jobRow?.kind === "refresh_product") {
+          if (jobRow?.kind === "scrape_offer_url" && jobPayload.product_id) {
+            const r = b.result;
+            const pid = Number(jobPayload.product_id);
+            if (Number(r.price_try || 0) > 0) {
+              await insertOffer(env.DB, pid, r.store_name || "Mağaza", r.seller_name || r.store_name || "Mağaza", Number(r.price_try), jobPayload.url || r.url || "", now, {
+                in_stock: r.in_stock ?? 1,
+                stock_status: r.stock_status || (r.in_stock === false || r.in_stock === 0 ? "out_of_stock" : "in_stock"),
+                stock_note: r.stock_note || "",
+              });
+            }
+          } else if (jobRow?.kind === "scrape_url" || jobRow?.kind === "refresh_product") {
             const r = b.result;
             if (r.price_try > 0 || r.title) {
               const pid = await upsertProduct(env.DB, {
@@ -1461,11 +1535,14 @@ export default {
                 sizes: r.sizes || [],
                 scrape_status: r.price_try > 0 ? "ok" : "no_price",
                 scrape_source: r.source || "brave",
-              });
+                in_stock: r.in_stock ?? 1,
+                stock_status: r.stock_status || (r.in_stock === false || r.in_stock === 0 ? "out_of_stock" : "in_stock"),
+                stock_note: r.stock_note || "",
+              }, env);
               if (Array.isArray(r.offers) && pid) {
                 for (const ofr of r.offers.slice(0, 12)) {
                   if (Number(ofr.price_try) > 0) {
-                    await insertOffer(env.DB, pid, ofr.store_name, ofr.seller_name || ofr.store_name, Number(ofr.price_try), ofr.url || jobPayload.url || "", now);
+                    await insertOffer(env.DB, pid, ofr.store_name, ofr.seller_name || ofr.store_name, Number(ofr.price_try), ofr.url || jobPayload.url || "", now, ofr);
                   }
                 }
               }
@@ -1719,6 +1796,7 @@ export default {
           const targetUrl = String(b.url || "").trim();
           if (!targetUrl.startsWith("http")) return json({ error: "Geçerli http/https linki gir." }, 400);
           const folderId = Number(b.folderId || b.folder_id || 1);
+          const personalNote = String(b.personal_note || b.personalNote || "").trim().slice(0, 200);
           const rates = await fetchMarketRates(env.DB);
           const host = new URL(targetUrl).hostname.replace(/^www\./, "");
 
@@ -1733,9 +1811,25 @@ export default {
                 store_name: l1.store_name, seller_name: l1.store_name,
                 price_try: l1.price_try, usd_rate: rates.usd_try, source: l1.source,
                 sizes: l1.sizes, scrape_status: "ok", scrape_source: l1.source,
-              });
+                in_stock: l1.in_stock ?? 1, stock_status: l1.stock_status || "in_stock", stock_note: l1.stock_note || "",
+                personal_note: personalNote,
+              }, env);
               const mc = extractModelCode(l1.title);
               if (mc && pid) await enqueueJob(env.DB, "cross_store", "pc", { product_id: pid, model_code: mc, title: l1.title, workspace_id: activeUser.id });
+              // Teknoloji & Kozmetik'te ekler eklemez kategori mağazalarında otomatik ara
+              const cat = detectProductCategory(l1.title, targetUrl, "");
+              if (pid && (cat === "tech" || cat === "cosmetics")) {
+                const found = await searchCategoryStores({
+                  title: l1.title, refPrice: l1.price_try, primaryUrl: targetUrl, folderName: "",
+                  scrapeLayer1Fn: scrapeLayer1, isWafHostFn: isWafHost,
+                }).catch(() => null);
+                if (found?.matchedOffers?.length) {
+                  const nowIso = new Date().toISOString();
+                  for (const ofr of found.matchedOffers) {
+                    await insertOffer(env.DB, pid, ofr.store_name, ofr.store_name, ofr.price_try, ofr.url, nowIso, ofr);
+                  }
+                }
+              }
               return json({ id: pid, mode: l1.source });
             }
           }
@@ -1750,7 +1844,8 @@ export default {
             source: "queued",
             scrape_status: targetWorker === "brave" ? "waiting_brave" : "waiting_pc",
             scrape_source: targetWorker,
-          });
+            personal_note: personalNote,
+          }, env);
           const jid = await enqueueJob(env.DB, "scrape_url", targetWorker, {
             product_id: pid, folder_id: folderId, url: targetUrl, workspace_id: activeUser.id, added_by: activeUser.display_name,
           });
@@ -1863,6 +1958,61 @@ export default {
             }
             await env.DB.prepare("UPDATE products SET folder_id = ?1 WHERE id = ?2").bind(targetFolderId, pid).run();
             return json({ ok: true });
+          }
+          // v10.1: Kategori Bazlı Diğer Mağazalarda Ara (Gratis/Watsons/Sephora/Vatan/İtopya/Marka Sitesi)
+          if (method === "POST" && action === "find-stores") {
+            const minO = await env.DB.prepare("SELECT MIN(price_try) as m FROM offers WHERE product_id = ?1 AND price_try > 0").bind(pid).first();
+            const fRow = await env.DB.prepare("SELECT name FROM folders WHERE id = ?1").bind(pRow.folder_id || 1).first();
+            const found = await searchCategoryStores({
+              title: pRow.title,
+              refPrice: Number(minO?.m || 0),
+              primaryUrl: pRow.primary_url || "",
+              folderName: fRow?.name || "",
+              scrapeLayer1Fn: scrapeLayer1,
+              isWafHostFn: isWafHost,
+            });
+            const nowIso = new Date().toISOString();
+            for (const ofr of found.matchedOffers) {
+              await insertOffer(env.DB, pid, ofr.store_name, ofr.store_name, ofr.price_try, ofr.url, nowIso, ofr);
+            }
+            for (const wUrl of found.wafUrls.slice(0, 2)) {
+              await enqueueJob(env.DB, "scrape_offer_url", "brave", { product_id: pid, url: wUrl, workspace_id: pRow.workspace_id });
+            }
+            return json({
+              ok: true,
+              category: found.category,
+              added: found.matchedOffers.length,
+              queued_waf: Math.min(2, found.wafUrls.length),
+              message:
+                found.matchedOffers.length > 0
+                  ? `${found.matchedOffers.length} alternatif mağaza bulundu ve bağlandı ✓`
+                  : found.wafUrls.length > 0
+                  ? `${Math.min(2, found.wafUrls.length)} korumalı mağaza Brave kuyruğuna alındı.`
+                  : "Birebir eşleşen başka mağaza bulunamadı; aşağıdan alternatif linki elle bağlayabilirsin.",
+            });
+          }
+          // v10.1: Aynı Ürüne Alternatif Mağaza Linki Bağla (ör. Hiccup kendi sitesi)
+          if (method === "POST" && action === "add-offer-url") {
+            const b = await request.json();
+            const altUrl = String(b.url || "").trim();
+            if (!altUrl.startsWith("http")) return json({ error: "Geçerli bir mağaza linki gir." }, 400);
+            const nowIso = new Date().toISOString();
+            const altHost = new URL(altUrl).hostname.replace(/^www\./, "");
+            if (!isWafHost(altUrl)) {
+              const l1 = await scrapeLayer1(altUrl).catch(() => null);
+              if (l1?.ok && l1.price_try > 0) {
+                await insertOffer(env.DB, pid, l1.store_name || altHost, l1.store_name || altHost, l1.price_try, altUrl, nowIso, l1);
+                return json({
+                  ok: true,
+                  store_name: l1.store_name || altHost,
+                  price_try: l1.price_try,
+                  stock_status: l1.stock_status || "in_stock",
+                  message: `${l1.store_name || altHost} bağlandı (${Math.round(l1.price_try)} ₺ — ${l1.stock_status === "out_of_stock" ? "Stok Tükendi" : "Stokta ✓"})`,
+                });
+              }
+            }
+            await enqueueJob(env.DB, "scrape_offer_url", "brave", { product_id: pid, url: altUrl, workspace_id: pRow.workspace_id });
+            return json({ ok: true, queued: true, message: `${altHost} Brave kuyruğuna alındı — birkaç saniyede fiyat & stok gelecek.` });
           }
         }
 

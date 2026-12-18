@@ -21,10 +21,12 @@ export const ScreenshotFinderModal: React.FC<Props> = ({
   const [ocrLoading, setOcrLoading] = useState(false);
   const [detectedTitle, setDetectedTitle] = useState('');
   const [detectedPrice, setDetectedPrice] = useState('');
-  const [geminiKey, setGeminiKey] = useState(() => {
+  const [geminiKey] = useState(() => {
     try { return localStorage.getItem('hayye_gemini_key') || ''; } catch { return ''; }
   });
   const [visionBusy, setVisionBusy] = useState(false);
+  const [barcodeInput, setBarcodeInput] = useState('');
+  const [barcodeBusy, setBarcodeBusy] = useState(false);
 
   if (!open) return null;
 
@@ -138,8 +140,8 @@ export const ScreenshotFinderModal: React.FC<Props> = ({
         <div className="space-y-2.5">
           {preview && (
             <div className="p-2.5 rounded-xl space-y-2" style={{ background: 'var(--surface-2)', border: '1px solid var(--border)' }}>
-              <div className="text-[11px] font-semibold flex items-center justify-between">
-                <span>✨ Yazısız Fotoğraftan AI Tanıma (Gemini Vision)</span>
+              <div className="text-[11px] font-semibold flex items-center justify-between gap-2">
+                <span>✨ Anahtarsız Fotoğraftan AI Tanıma (Workers AI)</span>
                 <a
                   href="https://lens.google.com/"
                   target="_blank"
@@ -151,17 +153,6 @@ export const ScreenshotFinderModal: React.FC<Props> = ({
                 </a>
               </div>
               <div className="flex gap-1.5">
-                <input
-                  type="password"
-                  value={geminiKey}
-                  onChange={(e) => {
-                    setGeminiKey(e.target.value);
-                    try { localStorage.setItem('hayye_gemini_key', e.target.value); } catch {}
-                  }}
-                  placeholder="Ücretsiz Gemini API key (1 kez girilir)"
-                  className="flex-1 rounded-lg px-2.5 py-1.5 text-[11px] focus:outline-none"
-                  style={{ background: 'var(--bg)', border: '1px solid var(--border)', color: 'var(--ink)' }}
-                />
                 <button
                   type="button"
                   disabled={visionBusy}
@@ -181,14 +172,52 @@ export const ScreenshotFinderModal: React.FC<Props> = ({
                       setVisionBusy(false);
                     }
                   }}
-                  className="px-3 py-1.5 rounded-lg text-[11px] font-bold cursor-pointer shrink-0 disabled:opacity-50"
+                  className="flex-1 px-3 py-2 rounded-lg text-xs font-bold cursor-pointer disabled:opacity-50"
                   style={{ background: 'var(--accent)', color: 'var(--accent-ink)' }}
                 >
-                  {visionBusy ? 'Tanıyor...' : 'AI ile Tanı'}
+                  {visionBusy ? 'AI fotoğrafı analiz ediyor...' : '✨ Fotoğraftaki Ürünü AI ile Tanı (Ücretsiz)'}
                 </button>
               </div>
             </div>
           )}
+
+          {/* Barkod / EAN-13 Numarasıyla Ürün Bul */}
+          <div className="p-2.5 rounded-xl space-y-1.5" style={{ background: 'var(--surface-2)', border: '1px solid var(--border)' }}>
+            <div className="text-[11px] font-semibold">🏷️ Barkod / Etiket Kodu (EAN-13 / UPC)</div>
+            <div className="flex gap-1.5">
+              <input
+                value={barcodeInput}
+                onChange={(e) => setBarcodeInput(e.target.value)}
+                placeholder="Barkod numarasını gir (ör. 3348901486385)..."
+                className="flex-1 rounded-lg px-2.5 py-1.5 text-xs font-mono-num focus:outline-none"
+                style={{ background: 'var(--bg)', border: '1px solid var(--border)', color: 'var(--ink)' }}
+              />
+              <button
+                type="button"
+                disabled={barcodeBusy || barcodeInput.replace(/\D/g, '').length < 8}
+                onClick={async () => {
+                  setBarcodeBusy(true);
+                  try {
+                    const r = await api.lookupBarcode(barcodeInput);
+                    if (r.ok && r.query) {
+                      setDetectedTitle(r.query);
+                      onToast(`Barkod çözüldü: ${r.query}`);
+                    } else {
+                      onToast(r.error || 'Barkod bulunamadı');
+                    }
+                  } catch (e: any) {
+                    onToast(e?.message || 'Barkod sorgusu başarısız');
+                  } finally {
+                    setBarcodeBusy(false);
+                  }
+                }}
+                className="px-3 py-1.5 rounded-lg text-xs font-bold cursor-pointer disabled:opacity-45 shrink-0"
+                style={{ background: 'var(--ink)', color: 'var(--bg)' }}
+              >
+                {barcodeBusy ? '...' : 'Barkod Bul'}
+              </button>
+            </div>
+          </div>
           <input
             value={detectedTitle}
             onChange={(e) => setDetectedTitle(e.target.value)}
