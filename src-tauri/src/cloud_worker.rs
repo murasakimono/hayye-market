@@ -37,13 +37,13 @@ pub fn spawn_cloud_worker() {
         let mut last_events_sync = Instant::now() - Duration::from_secs(14400);
 
         loop {
-            if last_hb.elapsed() >= Duration::from_secs(90) {
+            if last_hb.elapsed() >= Duration::from_secs(60) {
                 last_hb = Instant::now();
                 let _ = client
                     .post(format!("{}/api/heartbeat", CLOUD_BASE))
                     .json(&serde_json::json!({
                         "worker_id": "pc",
-                        "meta": { "version": "9.3.0" }
+                        "meta": { "version": "9.4.0" }
                     }))
                     .send()
                     .await;
@@ -75,7 +75,7 @@ pub fn spawn_cloud_worker() {
                 }
             }
 
-            let sleep_ms = if did_work { 800 } else { 15000 };
+            let sleep_ms = if did_work { 500 } else { 5000 };
             tokio::time::sleep(Duration::from_millis(sleep_ms)).await;
         }
     });

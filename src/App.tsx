@@ -316,7 +316,7 @@ export default function App() {
     const timer = setInterval(() => {
       if (typeof document !== 'undefined' && document.hidden) return;
       loadAll();
-    }, 120000);
+    }, 30000);
     // Live SSE real-time sync (Tauri desktop local bridge)
     let es: EventSource | null = null;
     if (isTauri()) try {
@@ -2652,6 +2652,15 @@ export default function App() {
                   {/* Card Body */}
                   <div className="p-4 flex-1 flex flex-col gap-3">
                     <div className="text-sm font-medium line-clamp-2 leading-snug">{p.title}</div>
+
+                    {p.cheaper_alt && (
+                      <div
+                        className="text-[11px] font-semibold px-2.5 py-1 rounded-xl w-fit"
+                        style={{ background: 'rgba(16,185,129,0.14)', color: 'var(--accent)', border: '1px solid rgba(16,185,129,0.3)' }}
+                      >
+                        🔥 {p.cheaper_alt.store_name}’da {fmtTry(p.cheaper_alt.savings_try)} daha ucuz!
+                      </div>
+                    )}
 
                     {snapDiffPct !== null && Math.abs(snapDiffPct) >= 1 && (
                       <div

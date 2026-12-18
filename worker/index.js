@@ -15,7 +15,7 @@ import { handleMarketRoutes, runMarketScoringBatch } from "./market/routes.js";
 import { refreshMarketNews, refreshIpoRunway } from "./market/v91.js";
 import { generateMorningBrief, evaluateMatureOutcomes } from "./market/v92.js";
 
-const VERSION = "9.3.0";
+const VERSION = "9.4.0";
 
 // #2.3 D1 tabanlı başarısız giriş deneme sınırı (sadece yanlış şifre sayılır, doğru girişte sıfırlanır)
 async function isLoginBlocked(db, ip) {
@@ -791,6 +791,19 @@ async function listProducts(db, user) {
       desire_score: Math.max(1, Math.min(5, Number(p.desire_score ?? 3))),
       legal_discount: computeLegalDiscountCheck(p.title, bestNew, p.list_price_try, history),
       buy_signal: computeBuySignal(p.desire_score ?? 3, verdict, bestNew, p.target_price_try != null ? Number(p.target_price_try) : null),
+      cheaper_alt: (() => {
+        if (offers.length < 2) return null;
+        let primaryHost = "";
+        try { primaryHost = new URL(p.primary_url || "").hostname.replace(/^www\./, "").split(".")[0].toLowerCase(); } catch {}
+        const valid = offers.filter((o) => o.price_try > 0 && o.in_stock).sort((a, b) => a.price_try - b.price_try);
+        if (valid.length < 2) return null;
+        const primaryOfr = valid.find((o) => String(o.store_name || "").toLowerCase().includes(primaryHost)) || valid[valid.length - 1];
+        const cheapest = valid[0];
+        if (!primaryOfr || cheapest.id === primaryOfr.id) return null;
+        const diff = Math.round(primaryOfr.price_try - cheapest.price_try);
+        if (diff <= 20 || diff / primaryOfr.price_try < 0.03) return null;
+        return { store_name: cheapest.store_name, price_try: Math.round(cheapest.price_try), savings_try: diff, url: cheapest.url };
+      })(),
     };
   });
 }
@@ -819,6 +832,20 @@ function decodeHtml(s) {
     .replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/\s+/g, " ").trim();
 }
 
+// SEO/çöp eklerini temizler; zaten temiz başlıkları (ör. Weswear/Lowera) ve model kodlarını olduğu gibi bırakır
+function cleanProductTitle(raw) {
+  let s = decodeHtml(raw);
+  if (!s) return "";
+  s = s
+    .replace(/\s*[-|–—]\s*(?:Trendyol|Hepsiburada|Amazon\.com\.tr|N11|Akakçe|Pazarama|İdefix|Boyner|Sephora|Gratis|Watsons|Online\s+Satın\s+Al|En\s+Ucuz\s+Fiyat[ıi]?)\b.*$/i, "")
+    .replace(/\s*(?:Fiyat[ıi],?\s*Yorumlar[ıi]?|Fiyatlar[ıi]\s*ve\s*Modelleri)\b.*$/i, "")
+    .replace(/!{2,}/g, "")
+    .replace(/[\u{1F525}\u{1F6D2}\u{26A1}\u{1F4A5}]+/gu, "")
+    .replace(/\s+/g, " ")
+    .trim();
+  return s || decodeHtml(raw);
+}
+
 async function scrapeLayer1(urlStr) {
   const host = new URL(urlStr).hostname.replace(/^www\./, "");
   if (urlStr.includes("/products/")) {
@@ -843,7 +870,7 @@ async function scrapeLayer1(urlStr) {
               variant_id: String(v.id || ""), cart_url: v.id ? `${u.origin}/cart/${v.id}:1` : null,
             }));
           return {
-            ok: true, waf_blocked: false, title: decodeHtml(prod.title),
+            ok: true, waf_blocked: false, title: cleanProductTitle(prod.title),
             image_url: prod.image?.src || prod.images?.[0]?.src || "",
             price_try: priceTry, list_price_try: listPriceTry, store_name: host, sizes, source: "shopify_json",
           };
@@ -879,7 +906,7 @@ async function scrapeLayer1(urlStr) {
         const items = Array.isArray(parsed) ? parsed : parsed["@graph"] ? parsed["@graph"] : [parsed];
         for (const it of items) {
           if (String(it?.["@type"] || "").includes("Product")) {
-            if (!title && it.name) title = decodeHtml(it.name);
+            if (!title && it.name) title = cleanProductTitle(it.name);
             if (!imageUrl && it.image) imageUrl = Array.isArray(it.image) ? String(it.image[0] || "") : String(it.image?.url || it.image || "");
             const offerList = Array.isArray(it.offers) ? it.offers : it.offers ? [it.offers] : [];
             for (const ofr of offerList) {
@@ -893,7 +920,7 @@ async function scrapeLayer1(urlStr) {
     if (!title) {
       const ogT = html.match(/<meta[^>]+property=["']og:title["'][^>]+content=["']([^"']+)["']/i)
         || html.match(/<title[^>]*>([\s\S]*?)<\/title>/i);
-      if (ogT) title = decodeHtml(ogT[1]);
+      if (ogT) title = cleanProductTitle(ogT[1]);
     }
     if (!imageUrl) {
       const ogI = html.match(/<meta[^>]+property=["']og:image["'][^>]+content=["']([^"']+)["']/i);
@@ -1701,11 +1728,27 @@ export default {
         }
 
         if (method === "GET" && path === "/api/discover") {
-          const [archRes, tgRes, st] = await Promise.all([
+          const [archRes, tgRes, st, myProdsRes] = await Promise.all([
             env.DB.prepare("SELECT * FROM discover_archive ORDER BY seen_at DESC LIMIT 30").all(),
-            env.DB.prepare("SELECT * FROM telegram_deals WHERE channel != 'ucuz_ucak' AND price_try > 0 ORDER BY posted_at DESC LIMIT 45").all(),
+            env.DB.prepare("SELECT * FROM telegram_deals WHERE channel != 'ucuz_ucak' AND price_try > 0 ORDER BY posted_at DESC LIMIT 60").all(),
             loadSettings(env.DB, activeUser.id),
+            env.DB.prepare("SELECT title FROM products WHERE workspace_id = ?1 LIMIT 40").bind(activeUser.id).all(),
           ]);
+          const stopWords = new Set(["urun", "ürün", "siyah", "beyaz", "kadin", "kadın", "erkek", "yeni", "sezon", "seti", "fit", "triko", "detay"]);
+          const myTokens = new Set();
+          for (const mp of myProdsRes.results || []) {
+            for (const w of String(mp.title || "").toLocaleLowerCase("tr-TR").split(/[^a-zçğıöşü0-9]+/i)) {
+              if (w.length >= 4 && !stopWords.has(w)) myTokens.add(w);
+            }
+          }
+          const hasPersonalMatch = (txt) => {
+            if (!myTokens.size) return false;
+            const low = String(txt || "").toLocaleLowerCase("tr-TR");
+            for (const tk of myTokens) {
+              if (low.includes(tk)) return true;
+            }
+            return false;
+          };
           const muted = String(st?.discover_muted || "")
             .split(",")
             .map((x) => x.trim().toLowerCase())
@@ -1743,7 +1786,8 @@ export default {
             const realPrice = extractBestDealPrice(title, t.price_try);
             const ageHours = t.posted_at ? Math.max(0, (Date.now() - new Date(t.posted_at).getTime()) / 3600_000) : 24;
             const recencyBonus = ageHours < 6 ? 18 : ageHours < 24 ? 10 : 0;
-            const dynamicHeat = Math.min(99, Math.max(55, 60 + Math.min(30, drop) + recencyBonus));
+            const personalHit = hasPersonalMatch(title);
+            const dynamicHeat = Math.min(99, Math.max(55, 60 + Math.min(30, drop) + recencyBonus + (personalHit ? 15 : 0)));
             return {
               id: `tg-${t.id}`,
               title: title.slice(0, 110),
@@ -1758,16 +1802,19 @@ export default {
               heat_score: dynamicHeat,
               is_flash_error: drop >= 35,
               is_new: ageHours < 12,
-              badge: drop > 0 ? `-%${drop}` : "FIRSAT",
+              is_personal_match: personalHit,
+              badge: personalHit ? "⭐ SANA ÖZEL" : drop > 0 ? `-%${drop}` : "FIRSAT",
             };
           });
-          const merged = [...tgItems, ...archItems].filter((item) => {
-            if (!item.title || isMuted(item.title)) return false;
-            const key = item.title.toLowerCase().slice(0, 42);
-            if (seenTitles.has(key)) return false;
-            seenTitles.add(key);
-            return true;
-          });
+          const merged = [...tgItems, ...archItems]
+            .filter((item) => {
+              if (!item.title || isMuted(item.title)) return false;
+              const key = item.title.toLowerCase().slice(0, 42);
+              if (seenTitles.has(key)) return false;
+              seenTitles.add(key);
+              return true;
+            })
+            .sort((a, b) => Number(Boolean(b.is_personal_match)) - Number(Boolean(a.is_personal_match)) || Number(b.heat_score || 0) - Number(a.heat_score || 0));
           return json(merged.slice(0, 40));
         }
         if (method === "GET" && path === "/api/events") {
@@ -1925,17 +1972,44 @@ export default {
     }
     // 1. Telegram indirim kanallarını tazele
     try { await refreshTelegramChannels(env.DB); } catch {}
-    // 2. En uzun süredir güncellenmemiş 5 ürünü arka plan fiyat nöbetine (PC/Brave kuyruğu) at
+    // 2. Workers Paid Toplu Paralel Fiyat Nöbeti (30 ürün tek seferde; açık siteler PC kapalıyken de Worker'da güncellenir!)
     try {
       const stale = (await env.DB
-        .prepare("SELECT id, workspace_id, folder_id, title, primary_url FROM products WHERE primary_url LIKE 'http%' ORDER BY updated_at ASC LIMIT 5")
+        .prepare("SELECT id, workspace_id, folder_id, title, primary_url FROM products WHERE primary_url LIKE 'http%' ORDER BY updated_at ASC LIMIT 30")
         .all()).results || [];
-      for (const p of stale) {
-        const target = isWafHost(p.primary_url) ? "brave" : "pc";
-        await enqueueJob(env.DB, "refresh_product", target, {
-          product_id: p.id, workspace_id: p.workspace_id, folder_id: p.folder_id, url: p.primary_url, title: p.title,
-        });
-      }
+      const nowIso = new Date().toISOString();
+      const rateRow = await env.DB.prepare("SELECT usd_try FROM rates_cache WHERE id = 1").first().catch(() => null);
+      const usdRate = Number(rateRow?.usd_try || 36);
+
+      await Promise.allSettled(
+        stale.map(async (p) => {
+          if (!isWafHost(p.primary_url)) {
+            const l1 = await scrapeLayer1(p.primary_url).catch(() => null);
+            if (l1?.ok && l1.price_try > 0) {
+              await env.DB.prepare(
+                "UPDATE offers SET price_try = ?1, updated_at = ?2 WHERE product_id = ?3 AND url = ?4"
+              ).bind(l1.price_try, nowIso, p.id, p.primary_url).run();
+              await env.DB.prepare(
+                "INSERT INTO price_history (product_id, ts, price_try, usd_rate, source) VALUES (?1,?2,?3,?4,'worker_paid')"
+              ).bind(p.id, nowIso, l1.price_try, usdRate).run();
+              await env.DB.prepare(
+                "UPDATE products SET last_scrape_status = 'ok', last_scrape_source = 'worker_paid', last_scrape_at = ?1, updated_at = ?1 WHERE id = ?2"
+              ).bind(nowIso, p.id).run();
+              return;
+            }
+          }
+          const target = isWafHost(p.primary_url) ? "brave" : "pc";
+          await enqueueJob(env.DB, "refresh_product", target, {
+            product_id: p.id, workspace_id: p.workspace_id, folder_id: p.folder_id, url: p.primary_url, title: p.title,
+          });
+        })
+      );
+    } catch {}
+    // 2b. Çoklu Şehir Sahne Taraması (tüm kayıtlı kullanıcıların seçtiği şehirler paralel güncellenir)
+    try {
+      const cityRows = (await env.DB.prepare("SELECT DISTINCT value FROM settings WHERE key = 'event_city'").all()).results || [];
+      const cities = Array.from(new Set(["İstanbul", ...cityRows.map((c) => String(c.value || "").trim()).filter(Boolean)])).slice(0, 6);
+      await Promise.allSettled(cities.map((c) => scrapeCloudEvents(env.DB, c)));
     } catch {}
     // 3. Eski tamamlanmış scrape_jobs kayıtlarını temizle (D1 hızlı kalsın)
     try {

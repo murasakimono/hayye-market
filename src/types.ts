@@ -165,6 +165,12 @@ export interface ProductDetail {
     badge: string;
     explanation: string;
   };
+  cheaper_alt?: {
+    store_name: string;
+    price_try: number;
+    savings_try: number;
+    url: string;
+  } | null;
 }
 
 export interface SpecialDateItem {
