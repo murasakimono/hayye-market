@@ -11,7 +11,7 @@ import {
 } from "./extras.js";
 import { handleV6Routes, scrapeCloudEvents, sendUserNtfy, runDailySubscriptionNtfy } from "./v6.js";
 
-const VERSION = "7.4.1";
+const VERSION = "8.0.0";
 
 // #2.3 D1 tabanlı başarısız giriş deneme sınırı (sadece yanlış şifre sayılır, doğru girişte sıfırlanır)
 async function isLoginBlocked(db, ip) {
@@ -314,6 +314,140 @@ function detectUnitPrice(title, priceTry) {
     amount: amt,
     unit,
     price_per_10_try: Math.round(((priceTry / amt) * 10) * 10) / 10,
+  };
+}
+
+function computeLegalDiscountCheck(title, bestNew, listPrice, history) {
+  const nowMs = Date.now();
+  const tenDaysMs = 10 * 86400 * 1000;
+  const recent = (history || []).filter((h) => {
+    const t = Date.parse(h.ts || "");
+    return Number.isFinite(t) && nowMs - t <= tenDaysMs && Number(h.price_try) > 0;
+  });
+  const recentPrices = recent.map((h) => Number(h.price_try));
+  if (bestNew > 0) recentPrices.push(bestNew);
+  const min10d = recentPrices.length ? Math.min(...recentPrices) : bestNew;
+  const max10d = recentPrices.length ? Math.max(...recentPrices) : bestNew;
+  const oldestMs = (history || []).reduce((acc, h) => {
+    const t = Date.parse(h.ts || "");
+    return Number.isFinite(t) && t < acc ? t : acc;
+  }, nowMs);
+  const historyDays = Math.max(0, Math.round((nowMs - oldestMs) / 86400000));
+  const lp = listPrice && Number(listPrice) > 0 ? Number(listPrice) : null;
+
+  if (lp && bestNew > 0 && lp > bestNew * 1.03) {
+    if (min10d > 0 && lp > min10d * 1.03 && bestNew >= min10d * 0.99) {
+      const fakePct = Math.round(((lp - min10d) / min10d) * 100);
+      return {
+        status: "violation",
+        badge: "⚖️ 10 GÜN İHLALİ",
+        min_10d_try: Math.round(min10d),
+        max_10d_try: Math.round(max10d),
+        list_price_try: Math.round(lp),
+        history_days: historyDays,
+        explanation: `Üstü çizili fiyat (${Math.round(lp).toLocaleString("tr-TR")} ₺), son 10 günün en düşük fiyatından (${Math.round(min10d).toLocaleString("tr-TR")} ₺) %${fakePct} şişirilmiş.`,
+        complaint_text: `10 Gün Kuralı İhlal Kanıtı — ${title}\nTarih: ${new Date().toLocaleDateString("tr-TR")}\nGüncel Fiyat: ${Math.round(bestNew)} TL\nÜstü Çizili İddia Edilen Fiyat: ${Math.round(lp)} TL\nSon 10 Günün En Düşük Fiyatı: ${Math.round(min10d)} TL\nNot: Fiyat Etiketi Yönetmeliği uyarınca önceki fiyat son 10 günün en düşük fiyatı olmalıdır.`,
+      };
+    }
+    if (min10d > 0 && bestNew < min10d * 0.97) {
+      const realDrop = Math.round(((min10d - bestNew) / min10d) * 100);
+      return {
+        status: "genuine",
+        badge: "⚖️ GERÇEK İNDİRİM",
+        min_10d_try: Math.round(min10d),
+        max_10d_try: Math.round(max10d),
+        list_price_try: Math.round(lp),
+        history_days: historyDays,
+        explanation: `Son 10 günün en düşük fiyatının (${Math.round(min10d).toLocaleString("tr-TR")} ₺) %${realDrop} altında — yasal gerçek indirim.`,
+        complaint_text: "",
+      };
+    }
+  }
+
+  if (recent.length >= 2 && bestNew > 0 && max10d > bestNew * 1.04 && bestNew <= min10d * 1.01) {
+    const dropPct = Math.round(((max10d - bestNew) / max10d) * 100);
+    return {
+      status: "genuine",
+      badge: "⚖️ 10 GÜN DİBİNDE",
+      min_10d_try: Math.round(min10d),
+      max_10d_try: Math.round(max10d),
+      list_price_try: lp ? Math.round(lp) : null,
+      history_days: historyDays,
+      explanation: `Son 10 günün en yüksek fiyatından %${dropPct} aşağıda ve 10 günlük dip seviyede.`,
+      complaint_text: "",
+    };
+  }
+
+  if (recent.length >= 2 || historyDays >= 2) {
+    return {
+      status: "fair",
+      badge: "⚖️ DÜRÜST FİYAT",
+      min_10d_try: Math.round(min10d),
+      max_10d_try: Math.round(max10d),
+      list_price_try: lp ? Math.round(lp) : null,
+      history_days: historyDays,
+      explanation: `Son 10 gün aralığı: ${Math.round(min10d).toLocaleString("tr-TR")} ₺ – ${Math.round(max10d).toLocaleString("tr-TR")} ₺. Şişirme tespit edilmedi.`,
+      complaint_text: "",
+    };
+  }
+
+  return {
+    status: "collecting",
+    badge: "⚖️ İZLENİYOR",
+    min_10d_try: Math.round(min10d),
+    max_10d_try: Math.round(max10d),
+    list_price_try: lp ? Math.round(lp) : null,
+    history_days: historyDays,
+    explanation: "10 Gün Kuralı geçmişi yeni toplanıyor; üstü çizili fiyat varsa alttan girip anında test edebilirsin.",
+    complaint_text: "",
+  };
+}
+
+function computeBuySignal(desireScore, verdict, bestNew, targetPrice) {
+  const d = Math.max(1, Math.min(5, Number(desireScore || 3)));
+  const isDip = verdict?.status === "GENUINE_DIP" || verdict?.status === "GENUINE_DROP";
+  const isFake = verdict?.status === "INFLATED_FAKE";
+  const hitTarget = targetPrice != null && targetPrice > 0 && bestNew > 0 && bestNew <= targetPrice;
+
+  if (d >= 4 && (isDip || hitTarget)) {
+    return {
+      status: "buy_now",
+      score: Math.min(100, 82 + d * 3 + (hitTarget ? 5 : 0)),
+      badge: "🔥 TAM ZAMANI",
+      explanation: hitTarget
+        ? `Arzu ${d}/5 ve hedef fiyatına ulaştı — gönül rahatlığıyla alınır.`
+        : `Arzu ${d}/5 ve gerçek fiyat düşüşü yakalandı.`,
+    };
+  }
+  if (d <= 2 && (isDip || hitTarget)) {
+    return {
+      status: "skip_low_desire",
+      score: 35,
+      badge: "🧊 DÜŞÜK ARZU",
+      explanation: `Fiyat düşmüş ama arzun sadece ${d}/5 — sırf indirimde diye alma.`,
+    };
+  }
+  if (isFake) {
+    return {
+      status: "wait_dip",
+      score: 25,
+      badge: "⚠️ ŞİŞİRİLMİŞ",
+      explanation: "Fiyat ortalamanın üstünde; düşüş bekle.",
+    };
+  }
+  if (d >= 4) {
+    return {
+      status: "wait_dip",
+      score: 68,
+      badge: "🌡️ YÜKSEK ARZU",
+      explanation: `Çok istiyorsun (${d}/5), fiyat şu an piyasa bandında — dip veya hedef alarmı bekle.`,
+    };
+  }
+  return {
+    status: "balanced",
+    score: 40 + d * 6,
+    badge: `🌡️ ARZU ${d}/5`,
+    explanation: "Dengeli takip — fiyat düşerse tekrar değerlendir.",
   };
 }
 
@@ -649,6 +783,10 @@ async function listProducts(db, user) {
       model_code: p.model_code || extractModelCode(p.title),
       wish_tag: p.wish_tag || "",
       personal_note: p.personal_note || "",
+      list_price_try: p.list_price_try != null ? Number(p.list_price_try) : null,
+      desire_score: Math.max(1, Math.min(5, Number(p.desire_score ?? 3))),
+      legal_discount: computeLegalDiscountCheck(p.title, bestNew, p.list_price_try, history),
+      buy_signal: computeBuySignal(p.desire_score ?? 3, verdict, bestNew, p.target_price_try != null ? Number(p.target_price_try) : null),
     };
   });
 }
@@ -691,7 +829,9 @@ async function scrapeLayer1(urlStr) {
         if (prod?.title) {
           const variants = Array.isArray(prod.variants) ? prod.variants : [];
           const prices = variants.map((v) => Number(v.price)).filter((n) => n > 0);
+          const comparePrices = variants.map((v) => Number(v.compare_at_price)).filter((n) => n > 0);
           const priceTry = prices.length ? Math.min(...prices) : 0;
+          const listPriceTry = comparePrices.length ? Math.max(...comparePrices) : null;
           const sizes = variants
             .filter((v) => v.title && v.title !== "Default Title")
             .map((v) => ({
@@ -701,7 +841,7 @@ async function scrapeLayer1(urlStr) {
           return {
             ok: true, waf_blocked: false, title: decodeHtml(prod.title),
             image_url: prod.image?.src || prod.images?.[0]?.src || "",
-            price_try: priceTry, store_name: host, sizes, source: "shopify_json",
+            price_try: priceTry, list_price_try: listPriceTry, store_name: host, sizes, source: "shopify_json",
           };
         }
       }

@@ -528,4 +528,16 @@ export const api = {
     httpJson<{ host: string; total: number; ok: number; waiting: number; health_pct: number; last_at: string; last_source: string }[]>(
       '/api/store-health'
     ),
+
+  updateProductDesire: (productId: number, payload: { desire_score?: number; list_price_try?: number | null }) =>
+    httpJson<{ ok: boolean }>(`/api/products/${productId}/desire`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    }),
+
+  getSurpriseRadar: () => httpJson<import('./types').SurpriseRadarData>('/api/surprise-radar'),
+  addSpecialDate: (payload: { title: string; date_mmdd: string; notify_days_before?: number; note?: string }) =>
+    httpJson<{ ok: boolean }>('/api/surprise-radar/dates', { method: 'POST', body: JSON.stringify(payload) }),
+  deleteSpecialDate: (id: number) =>
+    httpJson<{ ok: boolean }>(`/api/surprise-radar/dates/${id}`, { method: 'DELETE' }),
 };

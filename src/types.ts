@@ -147,6 +147,55 @@ export interface ProductDetail {
   wish_tag?: string;
   personal_note?: string;
   watch_size?: string;
+  list_price_try?: number | null;
+  desire_score?: number;
+  legal_discount?: {
+    status: 'violation' | 'genuine' | 'fair' | 'collecting' | string;
+    badge: string;
+    min_10d_try: number;
+    max_10d_try: number;
+    list_price_try: number | null;
+    history_days: number;
+    explanation: string;
+    complaint_text: string;
+  };
+  buy_signal?: {
+    status: 'buy_now' | 'wait_dip' | 'skip_low_desire' | 'balanced' | string;
+    score: number;
+    badge: string;
+    explanation: string;
+  };
+}
+
+export interface SpecialDateItem {
+  id: number;
+  title: string;
+  date_mmdd: string;
+  notify_days_before: number;
+  note: string;
+  days_left: number;
+  is_soon: boolean;
+}
+
+export interface PartnerGiftPick {
+  id: number;
+  owner_name: string;
+  title: string;
+  image_url: string;
+  primary_url: string;
+  best_new_try: number;
+  desire_score: number;
+  wish_tag: string;
+  is_dip: boolean;
+  priority: number;
+  reasons: string[];
+}
+
+export interface SurpriseRadarData {
+  ok: boolean;
+  is_admin: boolean;
+  dates: SpecialDateItem[];
+  partner_picks: PartnerGiftPick[];
 }
 
 export interface AuthUser {

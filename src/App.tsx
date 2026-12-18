@@ -67,6 +67,7 @@ import {
 } from './data/campaigns';
 import { sound } from './sound';
 import { THEMES, applyThemeToDom } from './themes';
+import { SurpriseRadarPanel } from './components/SurpriseRadarPanel';
 import {
   type AuthUser,
   type DiscoverArchiveItem,
@@ -239,6 +240,7 @@ export default function App() {
   const [newFolderName, setNewFolderName] = useState('');
   const [refreshingId, setRefreshingId] = useState<number | null>(null);
   const [targetInput, setTargetInput] = useState('');
+  const [listPriceInput, setListPriceInput] = useState('');
   const [noteInput, setNoteInput] = useState('');
   const [shippingCost, setShippingCost] = useState(0);
   const [installmentRate, setInstallmentRate] = useState(3.2);
@@ -1753,6 +1755,16 @@ export default function App() {
           </div>
         )}
 
+        {/* v8.0-a: Sessiz Sürpriz Radarı */}
+        {activeTab === 'shared' && (
+          <SurpriseRadarPanel
+            onNotify={notify}
+            onOpenProduct={(id) => {
+              setSelectedId(id);
+            }}
+          />
+        )}
+
         {/* Moodboard Selector Strip */}
         {activeTab === 'moodboard' && products.length > 0 && (
           <div className="mb-6 flex items-center gap-2 overflow-x-auto no-scrollbar pb-1">
@@ -2569,6 +2581,23 @@ export default function App() {
                             : p.last_scrape_status}
                         </span>
                       )}
+                      {p.legal_discount?.status === 'violation' && (
+                        <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-rose-500/80 text-white shadow backdrop-blur-md">
+                          {p.legal_discount.badge}
+                        </span>
+                      )}
+                      {p.buy_signal && (p.buy_signal.status === 'buy_now' || p.buy_signal.status === 'skip_low_desire') && (
+                        <span
+                          className="px-2 py-0.5 rounded-full text-[10px] font-bold backdrop-blur-md"
+                          style={{
+                            background: p.buy_signal.status === 'buy_now' ? 'rgba(16,185,129,0.85)' : 'rgba(56,189,248,0.28)',
+                            color: p.buy_signal.status === 'buy_now' ? '#05140E' : '#BAE6FD',
+                            border: '1px solid rgba(255,255,255,0.16)',
+                          }}
+                        >
+                          {p.buy_signal.badge}
+                        </span>
+                      )}
                       {p.model_code && (
                         <span className="px-2 py-0.5 rounded-full text-[10px] font-mono-num bg-black/55 text-white/80 border border-white/15 backdrop-blur-md">
                           {p.model_code}
@@ -3236,6 +3265,157 @@ export default function App() {
                       >
                         Alarm Kur
                       </button>
+                    </div>
+                  </div>
+
+                  {/* v8.0-a: Arzu Termometresi & 10 Gün Kuralı Yasal İndirim Denetçisi */}
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                    {/* 🌡️ Arzu Termometresi */}
+                    <div
+                      className="p-4 rounded-2xl space-y-2.5"
+                      style={{ background: 'var(--surface-2)', border: '1px solid var(--border)' }}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-xs font-semibold">🌡️ Arzu Termometresi</span>
+                        {selected.buy_signal && (
+                          <span
+                            className="px-2.5 py-0.5 rounded-full text-[10px] font-bold"
+                            style={{
+                              background:
+                                selected.buy_signal.status === 'buy_now'
+                                  ? 'rgba(16,185,129,0.2)'
+                                  : selected.buy_signal.status === 'skip_low_desire'
+                                  ? 'rgba(56,189,248,0.18)'
+                                  : 'rgba(255,255,255,0.08)',
+                              color:
+                                selected.buy_signal.status === 'buy_now'
+                                  ? 'var(--accent)'
+                                  : selected.buy_signal.status === 'skip_low_desire'
+                                  ? '#7DD3FC'
+                                  : 'var(--ink)',
+                            }}
+                          >
+                            {selected.buy_signal.badge}
+                          </span>
+                        )}
+                      </div>
+                      <div className="grid grid-cols-5 gap-1.5">
+                        {[
+                          { v: 1, lbl: '1', tip: 'Sadece bakıyorum' },
+                          { v: 2, lbl: '2', tip: 'Olabilir' },
+                          { v: 3, lbl: '3', tip: 'İstiyorum' },
+                          { v: 4, lbl: '4', tip: 'Çok istiyorum' },
+                          { v: 5, lbl: '5', tip: 'Kesin alacağım' },
+                        ].map((opt) => {
+                          const active = (selected.desire_score ?? 3) === opt.v;
+                          return (
+                            <button
+                              key={opt.v}
+                              title={opt.tip}
+                              onClick={async () => {
+                                await api.updateProductDesire(selected.id, { desire_score: opt.v });
+                                await loadAll();
+                                notify(`Arzu puanı ${opt.v}/5 (${opt.tip}) kaydedildi.`);
+                              }}
+                              className="py-1.5 rounded-xl text-xs font-mono-num font-bold cursor-pointer transition"
+                              style={{
+                                background: active ? 'var(--accent)' : 'var(--bg)',
+                                color: active ? 'var(--accent-ink)' : 'var(--ink)',
+                                border: '1px solid var(--border)',
+                              }}
+                            >
+                              {opt.lbl}
+                            </button>
+                          );
+                        })}
+                      </div>
+                      {selected.buy_signal && (
+                        <div className="text-[11px] leading-snug" style={{ color: 'var(--muted)' }}>
+                          {selected.buy_signal.explanation}
+                        </div>
+                      )}
+                    </div>
+
+                    {/* ⚖️ 10 Gün Kuralı Yasal İndirim Denetçisi */}
+                    <div
+                      className="p-4 rounded-2xl space-y-2.5"
+                      style={{
+                        background:
+                          selected.legal_discount?.status === 'violation'
+                            ? 'rgba(244,63,94,0.1)'
+                            : 'var(--surface-2)',
+                        border: `1px solid ${
+                          selected.legal_discount?.status === 'violation'
+                            ? 'rgba(244,63,94,0.4)'
+                            : 'var(--border)'
+                        }`,
+                      }}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-xs font-semibold">⚖️ 10 Gün Kuralı Denetçisi</span>
+                        {selected.legal_discount && (
+                          <span
+                            className="px-2.5 py-0.5 rounded-full text-[10px] font-bold"
+                            style={{
+                              background:
+                                selected.legal_discount.status === 'violation'
+                                  ? 'rgba(244,63,94,0.25)'
+                                  : selected.legal_discount.status === 'genuine'
+                                  ? 'rgba(16,185,129,0.2)'
+                                  : 'rgba(255,255,255,0.08)',
+                              color:
+                                selected.legal_discount.status === 'violation'
+                                  ? '#FDA4AF'
+                                  : selected.legal_discount.status === 'genuine'
+                                  ? 'var(--accent)'
+                                  : 'var(--ink)',
+                            }}
+                          >
+                            {selected.legal_discount.badge}
+                          </span>
+                        )}
+                      </div>
+                      <div className="text-[11px] leading-snug" style={{ color: 'var(--muted)' }}>
+                        {selected.legal_discount?.explanation || 'Son 10 gün fiyat geçmişi izleniyor.'}
+                      </div>
+                      <div className="flex items-center gap-1.5">
+                        <input
+                          value={listPriceInput}
+                          onChange={(e) => setListPriceInput(e.target.value)}
+                          placeholder={
+                            selected.list_price_try
+                              ? `Üstü çizili: ${Math.round(selected.list_price_try)} ₺`
+                              : 'Üstü çizili fiyat ₺ (test et)'
+                          }
+                          className="flex-1 min-w-0 px-2.5 py-1.5 rounded-xl text-xs font-mono-num bg-transparent focus:outline-none"
+                          style={{ border: '1px solid var(--border)', color: 'var(--ink)' }}
+                        />
+                        <button
+                          onClick={async () => {
+                            const v = listPriceInput.trim() ? Number(listPriceInput) : null;
+                            await api.updateProductDesire(selected.id, { list_price_try: v });
+                            setListPriceInput('');
+                            await loadAll();
+                            notify(v ? `Üstü çizili fiyat (${fmtTry(v)}) 10 Gün Kuralı ile denetlendi.` : 'Üstü çizili fiyat temizlendi.');
+                          }}
+                          className="px-3 py-1.5 rounded-xl text-[11px] font-semibold cursor-pointer shrink-0"
+                          style={{ background: 'var(--ink)', color: 'var(--bg)' }}
+                        >
+                          Denetle
+                        </button>
+                      </div>
+                      {selected.legal_discount?.status === 'violation' && selected.legal_discount.complaint_text && (
+                        <button
+                          onClick={() => {
+                            navigator.clipboard?.writeText(selected.legal_discount!.complaint_text);
+                            notify('10 Gün Kuralı ihlal kanıtı panoya kopyalandı (HFA / Ticaret Bakanlığı).');
+                          }}
+                          className="w-full py-1.5 rounded-xl text-[11px] font-semibold cursor-pointer"
+                          style={{ background: 'rgba(244,63,94,0.22)', color: '#FDA4AF', border: '1px solid rgba(244,63,94,0.35)' }}
+                        >
+                          📋 İhlal Kanıtını Kopyala
+                        </button>
+                      )}
                     </div>
                   </div>
 

@@ -703,6 +703,147 @@ export async function handleV6Routes(request, env, path, method, user, json) {
     return json(list);
   }
 
+  // 15. v8.0-a — Arzu Termometresi (1-5) & Üstü Çizili Fiyat (10 Gün Kuralı) Güncelleme
+  const desireMatch = path.match(/^\/api\/products\/(\d+)\/desire$/);
+  if (desireMatch && (method === "PATCH" || method === "POST")) {
+    const pid = Number(desireMatch[1]);
+    const prod = await env.DB.prepare("SELECT id, workspace_id FROM products WHERE id = ?1").bind(pid).first();
+    if (!prod) return json({ error: "Ürün bulunamadı." }, 404);
+    if (Number(prod.workspace_id || 1) !== user.id && user.role !== "admin") {
+      return json({ error: "Bu ürünü düzenleme yetkin yok." }, 403);
+    }
+    const b = await request.json();
+    if (b.desire_score !== undefined) {
+      const score = Math.max(1, Math.min(5, Math.round(Number(b.desire_score) || 3)));
+      await env.DB.prepare("UPDATE products SET desire_score = ?1, updated_at = ?2 WHERE id = ?3")
+        .bind(score, now, pid)
+        .run();
+    }
+    if (b.list_price_try !== undefined) {
+      const lp = b.list_price_try === null || b.list_price_try === "" ? null : Number(b.list_price_try);
+      await env.DB.prepare("UPDATE products SET list_price_try = ?1, updated_at = ?2 WHERE id = ?3")
+        .bind(lp && lp > 0 ? lp : null, now, pid)
+        .run();
+    }
+    return json({ ok: true });
+  }
+
+  // 16. v8.0-a — Sessiz Sürpriz Radarı (Özel Günler + Partner İstek Listesi Dip Önerileri)
+  if (path === "/api/surprise-radar" && method === "GET") {
+    const rawDates = (
+      await env.DB.prepare("SELECT * FROM special_dates WHERE user_id = ?1 ORDER BY id ASC")
+        .bind(user.id)
+        .all()
+    ).results || [];
+
+    const today = new Date();
+    const todayUtc = Date.UTC(today.getUTCFullYear(), today.getUTCMonth(), today.getUTCDate());
+    const dates = rawDates
+      .map((d) => {
+        const [mm, dd] = String(d.date_mmdd || "01-01").split("-").map((x) => parseInt(x, 10) || 1);
+        let target = Date.UTC(today.getUTCFullYear(), mm - 1, dd);
+        if (target < todayUtc) target = Date.UTC(today.getUTCFullYear() + 1, mm - 1, dd);
+        const daysLeft = Math.round((target - todayUtc) / 86400000);
+        return {
+          id: d.id,
+          title: d.title,
+          date_mmdd: d.date_mmdd,
+          notify_days_before: Number(d.notify_days_before || 14),
+          note: d.note || "",
+          days_left: daysLeft,
+          is_soon: daysLeft <= Number(d.notify_days_before || 14),
+        };
+      })
+      .sort((a, b) => a.days_left - b.days_left);
+
+    let partnerPicks = [];
+    if (user.role === "admin") {
+      const partners = (
+        await env.DB.prepare("SELECT id, display_name FROM users WHERE partner_workspace_id = ?1")
+          .bind(user.id)
+          .all()
+      ).results || [];
+      if (partners.length) {
+        const pIds = partners.map((x) => Number(x.id));
+        const ph = pIds.map((_, i) => `?${i + 1}`).join(",");
+        const prods = (
+          await env.DB.prepare(
+            `SELECT id, workspace_id, title, image_url, primary_url, wish_tag, personal_note, desire_score, purchased_at
+             FROM products WHERE workspace_id IN (${ph}) AND purchased_at IS NULL ORDER BY id DESC`
+          )
+            .bind(...pIds)
+            .all()
+        ).results || [];
+        const oRes = (
+          await env.DB.prepare("SELECT product_id, MIN(price_try) as best FROM offers WHERE price_try > 0 GROUP BY product_id").all()
+        ).results || [];
+        const hRes = (
+          await env.DB.prepare("SELECT product_id, MIN(price_try) as min_p, AVG(price_try) as avg_p FROM price_history WHERE price_try > 0 GROUP BY product_id").all()
+        ).results || [];
+        const bestMap = new Map(oRes.map((o) => [o.product_id, Number(o.best)]));
+        const histMap = new Map(hRes.map((h) => [h.product_id, { min: Number(h.min_p), avg: Number(h.avg_p) }]));
+        const pNameMap = new Map(partners.map((x) => [Number(x.id), x.display_name || "Partner"]));
+
+        partnerPicks = prods
+          .map((p) => {
+            const best = bestMap.get(p.id) || 0;
+            const h = histMap.get(p.id);
+            const isDip = Boolean(best > 0 && h && h.avg > 0 && best <= h.avg * 0.94);
+            const desire = Math.max(1, Math.min(5, Number(p.desire_score ?? 3)));
+            let priority = desire * 15;
+            const reasons = [];
+            if (p.wish_tag === "must") { priority += 30; reasons.push("🔥 Çok İstiyor"); }
+            if (p.wish_tag === "gift") { priority += 35; reasons.push("🎁 Hediye Fikri"); }
+            if (isDip) { priority += 25; reasons.push("📉 Dip Fiyatta"); }
+            if (desire >= 4) reasons.push(`🌡️ Arzu ${desire}/5`);
+            if (!reasons.length) reasons.push("İstek listesinde");
+            return {
+              id: p.id,
+              owner_name: pNameMap.get(Number(p.workspace_id)) || "Partner",
+              title: p.title,
+              image_url: p.image_url || "",
+              primary_url: p.primary_url || "",
+              best_new_try: best,
+              desire_score: desire,
+              wish_tag: p.wish_tag || "",
+              is_dip: isDip,
+              priority,
+              reasons,
+            };
+          })
+          .sort((a, b) => b.priority - a.priority)
+          .slice(0, 8);
+      }
+    }
+
+    return json({ ok: true, is_admin: user.role === "admin", dates, partner_picks: partnerPicks });
+  }
+
+  if (path === "/api/surprise-radar/dates" && method === "POST") {
+    const b = await request.json();
+    const title = String(b.title || "").trim().slice(0, 80);
+    const dateMmdd = String(b.date_mmdd || "").trim();
+    const notifyDays = Math.max(1, Math.min(90, Number(b.notify_days_before || 14)));
+    const note = String(b.note || "").trim().slice(0, 140);
+    if (!title || !/^\d{2}-\d{2}$/.test(dateMmdd)) {
+      return json({ error: "Başlık ve AA-GG formatında tarih gerekli (ör. 05-22)." }, 400);
+    }
+    await env.DB.prepare(
+      "INSERT INTO special_dates (user_id, title, date_mmdd, notify_days_before, note, created_at) VALUES (?1,?2,?3,?4,?5,?6)"
+    )
+      .bind(user.id, title, dateMmdd, notifyDays, note, now)
+      .run();
+    return json({ ok: true });
+  }
+
+  const sdDel = path.match(/^\/api\/surprise-radar\/dates\/(\d+)$/);
+  if (sdDel && method === "DELETE") {
+    await env.DB.prepare("DELETE FROM special_dates WHERE id = ?1 AND user_id = ?2")
+      .bind(Number(sdDel[1]), user.id)
+      .run();
+    return json({ ok: true });
+  }
+
   return null;
 }
 

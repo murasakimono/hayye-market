@@ -118,7 +118,7 @@ async function sendHeartbeat() {
     await fetch(`${CLOUD_API}/api/heartbeat`, {
       method: "POST",
       headers,
-      body: JSON.stringify({ worker_id: "brave", meta: { version: "7.4.1" } }),
+      body: JSON.stringify({ worker_id: "brave", meta: { version: "8.0.0" } }),
     });
   } catch {}
 }
