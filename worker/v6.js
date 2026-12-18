@@ -990,7 +990,7 @@ export async function scrapeCloudEvents(db, citySlug = "istanbul") {
           const imgM =
             body.match(/(https:\/\/(?:cdn|img|images|media|static)\.bubilet\.com\.tr[^\s"'<>]+)/i) ||
             body.match(/(?:src|data-src|srcSet)=["'](https:\/\/[^"'\s]+\.(?:jpg|jpeg|png|webp)[^"'\s]*)["']/i);
-          const img = imgM ? imgM[1].replace(/&amp;/g, "&").replace(/%2C/gi, ",") : "";
+          const img = imgM ? imgM[1].replace(/&amp;/g, "&").replace(/%2C/gi, ",").replace(/width=16\b/gi, "width=512") : "";
           if (seenMap.has(relUrl)) {
             const prev = seenMap.get(relUrl);
             if (!prev.img && img) prev.img = img;

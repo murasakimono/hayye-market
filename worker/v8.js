@@ -36,15 +36,15 @@ function extractCouponCode(text) {
   const s = String(text || "");
   if (!/(kod|kupon|promosyon|sepette|indirim\s*kodu|code)/i.test(s)) return "";
   const patterns = [
-    /(?:kod[u]?|kupon(?:\s*kodu)?|promosyon|code)\s*[:\-–=]\s*["'`*]?([A-Z0-9]{4,16})["'`*]?/i,
-    /["'`]([A-Z0-9]{4,16})["'`]\s*(?:kodu|kupon)/i,
-    /\b([A-Z]{2,10}\d{1,6}|\d{1,4}[A-Z]{2,10})\b/,
+    /(?:kod[u]?|kupon(?:\s*kodu)?|promosyon|code)\s*[:\-–=]\s*["'`*]?([A-ZÇĞİÖŞÜ0-9]{4,18})["'`*]?/i,
+    /["'`]([A-ZÇĞİÖŞÜ0-9]{4,18})["'`]\s*(?:kodu|kupon)/i,
+    /(?:kod[u]?|kupon)\s+([A-ZÇĞİÖŞÜ]{2,12}\d{1,6}|\d{1,4}[A-ZÇĞİÖŞÜ]{2,12})/i,
   ];
   for (const re of patterns) {
     const m = s.match(re);
     if (m && m[1]) {
-      const code = m[1].toUpperCase();
-      if (!NOISE_CODES.has(code) && code.length >= 4 && code.length <= 16) return code;
+      const code = m[1].toLocaleUpperCase("tr-TR");
+      if (!NOISE_CODES.has(code) && code.length >= 4 && code.length <= 18) return code;
     }
   }
   return "";

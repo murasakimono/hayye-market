@@ -127,7 +127,7 @@ async fn sync_bubilet_events_to_cloud(client: &reqwest::Client) {
                 .as_ref()
                 .and_then(|r| r.captures(&body))
                 .or_else(|| re_img_any.as_ref().and_then(|r| r.captures(&body)))
-                .map(|c| c[1].replace("&amp;", "&").replace("%2C", ","))
+                .map(|c| c[1].replace("&amp;", "&").replace("%2C", ",").replace("width=16", "width=512"))
                 .unwrap_or_default();
 
             if let Some(&idx) = by_rel.get(&rel) {

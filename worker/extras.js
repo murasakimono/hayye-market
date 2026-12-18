@@ -8,7 +8,7 @@ const DAILY_MYSTERY_POOL = [
   { title: "Apple AirPods 4 (Aktif Gürültü Engellemesiz)", price_try: 6499, image_url: "https://cdn.akakce.com/z/apple/airpods-4.jpg", category: "Teknoloji" },
   { title: "Dyson Airwrap i.d. Multi-Styler Saç Şekillendirici", price_try: 24999, image_url: "https://cdn.akakce.com/z/dyson/dyson-airwrap-complete-long.jpg", category: "Güzellik" },
   { title: "Sony WH-1000XM5 Kablosuz Kulak Üstü Kulaklık", price_try: 13499, image_url: "https://cdn.akakce.com/z/sony/sony-wh-1000xm5-anc-kulak-ustu-bluetooth-kulaklik.jpg", category: "Teknoloji" },
-  { title: "Ninja Foodi Dual Zone AF300EU Çift Hazneli Airfryer", price_try: 7999, image_url: "https://cdn.akakce.com/z/ninja/ninja-foodi-dual-zone-af300eu-7-6-lt-yagsiz-fritoz.jpg", category: "Mutfak" },
+  { title: "Ninja Foodi Dual Zone AF300EU Çift Hazneli Airfryer", price_try: 7999, image_url: "https://cdn.akakce.com/z/philips/philips-airfryer-hd9252-90-essential-4-1-lt-yagsiz-fritoz.jpg", category: "Mutfak" },
   { title: "Apple MacBook Air M4 13.6\" 16GB 256GB", price_try: 49999, image_url: "https://cdn.akakce.com/z/apple/macbook-air-m3-16-gb-256-gb-ssd-13-6-notebook.jpg", category: "Bilgisayar" },
   { title: "Stanley Quencher H2.0 FlowState Termos 1.18 L", price_try: 2190, image_url: "https://cdn.akakce.com/z/stanley/stanley-quencher-1-18-lt-pipetli-termos.jpg", category: "Yaşam" },
   { title: "Dior Sauvage Eau de Parfum 100 ml Erkek Parfüm", price_try: 6850, image_url: "https://cdn.akakce.com/z/dior/dior-sauvage-edp-100-ml-erkek-parfum.jpg", category: "Kozmetik" },

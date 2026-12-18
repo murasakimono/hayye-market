@@ -1410,7 +1410,7 @@ export default function App() {
       </header>
 
       {/* Main Content Canvas */}
-      <main className="relative z-10 max-w-[1440px] w-full mx-auto px-6 pt-7 flex-1">
+      <main className="relative z-10 max-w-[1440px] w-full mx-auto px-4 sm:px-6 pt-7 pb-32 flex-1">
         {/* Hero Strip & Folder Pills */}
         <div className="flex flex-wrap items-end justify-between gap-4 mb-6">
           <div>
@@ -1959,7 +1959,7 @@ export default function App() {
                   );
                 })}
               </div>
-              <div className="flex items-center gap-2 shrink-0">
+              <div className="flex flex-wrap items-center gap-2">
                 <button
                   onClick={async () => {
                     try {
@@ -2015,7 +2015,7 @@ export default function App() {
                       <div className="relative aspect-[16/10] overflow-hidden" style={{ background: 'var(--surface-2)' }}>
                         {ev.image_url ? (
                           <img
-                            src={ev.image_url}
+                            src={ev.image_url.replace(/width=16\b/gi, 'width=512').replace(/width=64\b/gi, 'width=512')}
                             alt={ev.title}
                             referrerPolicy="no-referrer"
                             loading="lazy"
@@ -2855,7 +2855,7 @@ export default function App() {
                   </span>
                   <span className="text-sm font-medium truncate">{selected.title}</span>
                 </div>
-                <div className="flex items-center gap-2 shrink-0">
+                <div className="flex flex-wrap items-center gap-2">
                   <button
                     onClick={() => handleRefresh(selected)}
                     disabled={refreshingId === selected.id}
@@ -3874,7 +3874,7 @@ export default function App() {
                                 {u.param_guvende ? ' • Param Güvende' : ''}
                               </div>
                             </div>
-                            <div className="flex items-center gap-2 shrink-0">
+                            <div className="flex flex-wrap items-center gap-2">
                               <span className="font-mono-num text-sm font-bold" style={{ color: 'var(--accent-2)' }}>
                                 {fmtPrice(u.price_try)}
                               </span>
@@ -4093,7 +4093,7 @@ export default function App() {
               exit={{ y: 260 }}
               transition={{ type: 'spring', stiffness: 380, damping: 32 }}
               onClick={(e) => e.stopPropagation()}
-              className="w-full rounded-t-3xl p-5 pb-8 safe-bottom space-y-4"
+              className="w-full rounded-t-3xl p-5 pb-24 safe-bottom space-y-4 max-h-[82vh] overflow-y-auto"
               style={{ background: 'var(--surface-solid)', borderTop: '1px solid var(--border)' }}
             >
               <div className="flex items-center justify-between">
