@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Award, Lock, Newspaper, RefreshCw, Unlock, Volume2, VolumeX } from 'lucide-react';
+import { Award, Lock, Newspaper, RefreshCw, Unlock } from 'lucide-react';
 import { api } from '../api';
 import { fmtTry } from '../types';
 
@@ -14,7 +14,6 @@ export const MorningPaperPanel: React.FC<Props> = ({ onToast, onOpenStock }) => 
   });
   const [brief, setBrief] = useState<any>(null);
   const [busy, setBusy] = useState(false);
-  const [speaking, setSpeaking] = useState(false);
 
   const load = async (t = tone) => {
     setBusy(true);
@@ -28,28 +27,6 @@ export const MorningPaperPanel: React.FC<Props> = ({ onToast, onOpenStock }) => 
   useEffect(() => {
     load(tone);
   }, [tone]);
-
-  const toggleSpeak = () => {
-    if (typeof window === 'undefined' || !('speechSynthesis' in window)) {
-      onToast('Bu tarayıcı sesli okumayı desteklemiyor.');
-      return;
-    }
-    if (speaking) {
-      window.speechSynthesis.cancel();
-      setSpeaking(false);
-      return;
-    }
-    if (!brief) return;
-    const text = `Hayye Sabah Gazetesi. ${brief.headline}. Piyasa havası ${brief.weather?.label || ''}. ${brief.karne_note || ''}`;
-    const u = new SpeechSynthesisUtterance(text);
-    u.lang = 'tr-TR';
-    u.rate = 1.02;
-    u.onend = () => setSpeaking(false);
-    u.onerror = () => setSpeaking(false);
-    setSpeaking(true);
-    window.speechSynthesis.cancel();
-    window.speechSynthesis.speak(u);
-  };
 
   return (
     <div className="p-5 sm:p-6 rounded-3xl glass-card space-y-5">
@@ -80,15 +57,6 @@ export const MorningPaperPanel: React.FC<Props> = ({ onToast, onOpenStock }) => 
               {t === 'sakin' ? 'Sakin' : t === 'muhabir' ? 'Muhabir' : 'Hataylı Kanka'}
             </button>
           ))}
-          <button
-            onClick={toggleSpeak}
-            className="px-3 py-1 rounded-full text-[11px] font-semibold flex items-center gap-1 cursor-pointer"
-            style={{ background: 'var(--surface-2)', border: '1px solid var(--border)', color: 'var(--ink)' }}
-            title="Ücretsiz Türkçe sesli okuma"
-          >
-            {speaking ? <VolumeX className="w-3.5 h-3.5 text-rose-400" /> : <Volume2 className="w-3.5 h-3.5 text-emerald-400" />}
-            {speaking ? 'Durdur' : 'Dinle'}
-          </button>
           <button
             onClick={async () => {
               setBusy(true);
