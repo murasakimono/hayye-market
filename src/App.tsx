@@ -492,6 +492,76 @@ export default function App() {
     }
   }, [activeTab]);
 
+  // Mobil PWA: Uygulamaya geri dönünce (Kestirme sonrası) otomatik yenile + Aşağı çekip yenile (Pull-to-Refresh)
+  const triggerSoftRefresh = async (showToast = false) => {
+    const now = Date.now();
+    if (!showToast && now - lastAutoRefreshRef.current < 2500) return;
+    lastAutoRefreshRef.current = now;
+    setManualRefreshing(true);
+    try {
+      await loadAll();
+      if (showToast) notify('Liste güncellendi ✓');
+    } finally {
+      setManualRefreshing(false);
+    }
+  };
+
+  useEffect(() => {
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') triggerSoftRefresh(false);
+    };
+    const onFocus = () => triggerSoftRefresh(false);
+    const onTouchStart = (e: TouchEvent) => {
+      if (window.scrollY <= 2 && e.touches.length === 1) {
+        pullStartYRef.current = e.touches[0].clientY;
+      } else {
+        pullStartYRef.current = null;
+      }
+    };
+    const onTouchMove = (e: TouchEvent) => {
+      if (pullStartYRef.current == null || e.touches.length !== 1) return;
+      const dy = e.touches[0].clientY - pullStartYRef.current;
+      if (dy > 12 && window.scrollY <= 2) {
+        setPullDist(Math.min(90, dy));
+      } else {
+        setPullDist(0);
+      }
+    };
+    const onTouchEnd = () => {
+      if (pullStartYRef.current != null) {
+        setPullDist((prev) => {
+          if (prev >= 68) triggerSoftRefresh(true);
+          return 0;
+        });
+      }
+      pullStartYRef.current = null;
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    window.addEventListener('focus', onFocus);
+    window.addEventListener('touchstart', onTouchStart, { passive: true });
+    window.addEventListener('touchmove', onTouchMove, { passive: true });
+    window.addEventListener('touchend', onTouchEnd, { passive: true });
+    return () => {
+      document.removeEventListener('visibilitychange', onVisible);
+      window.removeEventListener('focus', onFocus);
+      window.removeEventListener('touchstart', onTouchStart);
+      window.removeEventListener('touchmove', onTouchMove);
+      window.removeEventListener('touchend', onTouchEnd);
+    };
+  }, []);
+
+  // Kuyrukta (Brave/PC) bekleyen ürün varsa 4 sn'de bir sessizce yokla, dolunca dur
+  useEffect(() => {
+    const hasPending = products.some(
+      (p) => p.last_scrape_status === 'waiting_brave' || p.last_scrape_status === 'waiting_pc'
+    );
+    if (!hasPending) return;
+    const t = window.setInterval(() => {
+      loadAll().catch(() => {});
+    }, 4000);
+    return () => window.clearInterval(t);
+  }, [products]);
+
   const handleEventVote = async (
     eventId: string,
     who: 'metehan' | 'ilayda',
@@ -603,6 +673,10 @@ export default function App() {
   const [stageVisibleCount, setStageVisibleCount] = useState(20);
   const [showUnifiedHub, setShowUnifiedHub] = useState(false);
   const [renameDraft, setRenameDraft] = useState('');
+  const [manualRefreshing, setManualRefreshing] = useState(false);
+  const [pullDist, setPullDist] = useState(0);
+  const lastAutoRefreshRef = useRef(0);
+  const pullStartYRef = useRef<number | null>(null);
   const top5Drops = useMemo(
     () => [...discoverItems].filter((d) => Math.round(d.drop_pct || 0) > 0).sort((a, b) => b.drop_pct - a.drop_pct).slice(0, 5),
     [discoverItems]
@@ -1250,6 +1324,18 @@ export default function App() {
               <Sparkles className="w-3.5 h-3.5" style={{ color: showSecretOnly ? 'var(--accent-ink)' : 'var(--accent)' }} />
               <span className="hidden lg:inline">{showSecretOnly ? 'Gizli Hediye' : 'Araçlar'}</span>
               <span className="text-[10px] font-mono-num opacity-65">⌘K</span>
+            </button>
+
+            {/* Tek Tık Yenile (iOS PWA & Masaüstü) */}
+            <button
+              type="button"
+              onClick={() => triggerSoftRefresh(true)}
+              disabled={manualRefreshing}
+              title="Listeyi Yenile"
+              className="w-8 h-8 sm:w-9 sm:h-9 rounded-full flex items-center justify-center cursor-pointer transition"
+              style={{ background: 'var(--surface-2)', border: '1px solid var(--border)', color: 'var(--accent)' }}
+            >
+              <RefreshCw className={`w-4 h-4 ${manualRefreshing ? 'animate-spin' : ''}`} />
             </button>
 
             {/* F-11.1 / F-6.1 / K-4.5 Hayye Merkez (Takvim, Bildirim, Oyun, Bütçe, iOS Kestirme) */}
@@ -4509,6 +4595,16 @@ export default function App() {
           </motion.div>
         )}
       </AnimatePresence>
+
+      {pullDist > 18 && (
+        <div
+          className="fixed top-3 left-1/2 -translate-x-1/2 z-50 px-3.5 py-1.5 rounded-full text-[11px] font-bold shadow-lg flex items-center gap-1.5"
+          style={{ background: 'var(--accent)', color: 'var(--accent-ink)' }}
+        >
+          <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+          {pullDist >= 68 ? 'Bırak ve yenile ✓' : 'Yenilemek için aşağı çek...'}
+        </div>
+      )}
 
       {showUnifiedHub && (
         <UnifiedHub folders={folders} onClose={() => setShowUnifiedHub(false)} onToast={notify} />
