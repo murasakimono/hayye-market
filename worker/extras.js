@@ -405,8 +405,8 @@ export async function handleAuthedExtras(request, env, path, method, activeUser,
     const month = currentMonthKey();
     const prev = prevMonthKey();
     const [curRes, prevTop] = await Promise.all([
-      env.DB.prepare("SELECT user_id, display_name, MAX(score) as best_score, COUNT(*) as games FROM game_scores WHERE month_key = ?1 GROUP BY user_id ORDER BY best_score DESC LIMIT 15").bind(month).all(),
-      env.DB.prepare("SELECT user_id, display_name, MAX(score) as best_score FROM game_scores WHERE month_key = ?1 GROUP BY user_id ORDER BY best_score DESC LIMIT 1").bind(prev).first(),
+      env.DB.prepare("SELECT user_id, display_name, MAX(score) as best_score, COUNT(*) as games FROM game_scores WHERE month_key = ?1 AND display_name != 'QA Bot' GROUP BY user_id ORDER BY best_score DESC LIMIT 15").bind(month).all(),
+      env.DB.prepare("SELECT user_id, display_name, MAX(score) as best_score FROM game_scores WHERE month_key = ?1 AND display_name != 'QA Bot' GROUP BY user_id ORDER BY best_score DESC LIMIT 1").bind(prev).first(),
     ]);
     return json({ month, entries: curRes.results || [], champion: prevTop || null });
   }

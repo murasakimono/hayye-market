@@ -274,6 +274,10 @@ export async function handleV6Routes(request, env, path, method, user, json) {
       monthlyTotal += monthly;
       let daysLeft = Number(s.billing_day || 1) - todayDay;
       if (daysLeft < 0) daysLeft += 30;
+      if (s.renewal_date && /^\d{4}-\d{2}-\d{2}$/.test(s.renewal_date)) {
+        const diffMs = new Date(`${s.renewal_date}T00:00:00Z`).getTime() - Date.now();
+        daysLeft = Math.max(0, Math.ceil(diffMs / 86400000));
+      }
       return { ...s, monthly_try: monthly, days_left: daysLeft };
     });
     return json({
@@ -293,11 +297,12 @@ export async function handleV6Routes(request, env, path, method, user, json) {
     const day = Math.min(31, Math.max(1, Number(b.billing_day || 1)));
     const cardName = String(b.card_name || "").trim().slice(0, 40);
     const note = String(b.note || "").trim().slice(0, 100);
+    const renewalDate = String(b.renewal_date || "").trim().slice(0, 10);
     if (!name || amount <= 0) return json({ error: "Abonelik adı ve tutar gerekli." }, 400);
     await env.DB.prepare(
-      "INSERT INTO subscriptions (user_id, name, category, amount_try, billing_cycle, billing_day, card_name, note, active, created_at) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,1,?9)"
+      "INSERT INTO subscriptions (user_id, name, category, amount_try, billing_cycle, billing_day, card_name, note, renewal_date, active, created_at) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,1,?10)"
     )
-      .bind(user.id, name, category, amount, cycle, day, cardName, note, now)
+      .bind(user.id, name, category, amount, cycle, day, cardName, note, renewalDate, now)
       .run();
     return json({ ok: true });
   }

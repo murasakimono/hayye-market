@@ -289,6 +289,9 @@ export default function App() {
       api.getHealthStatus().then(setHealth).catch(() => {});
       api.getSniperWatches().then(setSniperWatches).catch(() => {});
       api.getBadges().then((r) => setBadges(r.badges || [])).catch(() => {});
+      if (events.length === 0) {
+        api.fetchLiveEvents().then(setEvents).catch(() => {});
+      }
     } catch {
       applyThemeToDom(activeTheme);
     }

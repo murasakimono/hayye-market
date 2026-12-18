@@ -11,7 +11,7 @@ import {
 } from "./extras.js";
 import { handleV6Routes, scrapeCloudEvents, sendUserNtfy, runDailySubscriptionNtfy } from "./v6.js";
 
-const VERSION = "7.2.0";
+const VERSION = "7.3.0";
 
 const loginAttempts = new Map();
 function checkLoginRateLimit(ip) {
@@ -733,6 +733,39 @@ async function scrapeLayer1(urlStr) {
   }
 }
 
+function cleanStoreName(raw, urlStr = "") {
+  let s = String(raw || "").trim().replace(/^\/+/, "").replace(/\d+[.,]\d+\s+\d+\s+yorum.*$/i, "").trim();
+  if (!s || /^[\d.,\s]+$/.test(s) || s.length < 2) {
+    try {
+      const h = new URL(urlStr).hostname.replace(/^www\./, "");
+      const root = h.split(".")[0];
+      s = root ? root.charAt(0).toUpperCase() + root.slice(1) : "Mağaza";
+    } catch {
+      s = "Mağaza";
+    }
+  }
+  return s.slice(0, 60);
+}
+
+async function resolveAutoFolderId(db, workspaceId, folderId, title, urlStr) {
+  if (folderId && folderId !== 1) return folderId;
+  const hay = `${title || ""} ${urlStr || ""}`.toLowerCase();
+  let targetName = "";
+  if (/kazak|tişört|sweat|hoodie|ceket|mont|pantolon|jean|elbise|ayakkabı|sneaker|zara|bershka|stradivarius|pullandbear|weswear|mango|h&m|nike|adidas|mavi/.test(hay)) {
+    targetName = "Giyim";
+  } else if (/parfüm|sephora|gratis|watsons|krem|serum|makyaj|ruj|rimel|şampuan|kozmetik/.test(hay)) {
+    targetName = "Kozmetik";
+  } else if (/rtx|laptop|macbook|iphone|airpods|kulaklık|ssd|monitör|klavye|mouse|tablet|ipad|ps5|vatan|itopya|gaming/.test(hay)) {
+    targetName = "Teknoloji";
+  } else if (/dyson|airfryer|kahve|blender|tost|süpürge|mutfak|ninja|philips|karaca/.test(hay)) {
+    targetName = "Ev";
+  }
+  if (!targetName) return folderId || 1;
+  const rows = (await db.prepare("SELECT id, name FROM folders WHERE workspace_id = ?1 OR workspace_id = 1").bind(workspaceId).all()).results || [];
+  const hit = rows.find((f) => String(f.name || "").toLowerCase().includes(targetName.toLowerCase()));
+  return hit ? Number(hit.id) : folderId || 1;
+}
+
 async function upsertProduct(db, data) {
   const {
     workspace_id = 1, added_by = "Metehan", folder_id, title, image_url, primary_url,
@@ -764,10 +797,11 @@ async function upsertProduct(db, data) {
       .bind(now, title || "", image_url || "", scrape_status || "ok", scrape_source || source || "", modelCode, pid)
       .run();
   } else {
+    const autoFolder = await resolveAutoFolderId(db, workspace_id, folder_id || 1, title, primary_url);
     const res = await db
       .prepare(`INSERT INTO products (workspace_id, added_by, folder_id, title, image_url, primary_url, updated_at, last_scrape_status, last_scrape_at, last_scrape_source, model_code)
                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?7, ?9, ?10)`)
-      .bind(workspace_id, added_by, folder_id || 1, title || "Takip Edilen Ürün", image_url || "", primary_url || "", now, scrape_status || "ok", scrape_source || source || "", modelCode)
+      .bind(workspace_id, added_by, autoFolder, title || "Takip Edilen Ürün", image_url || "", primary_url || "", now, scrape_status || "ok", scrape_source || source || "", modelCode)
       .run();
     pid = res.meta?.last_row_id;
   }
@@ -784,15 +818,26 @@ async function upsertProduct(db, data) {
   }
 
   if (price_try > 0 && pid) {
-    await db.prepare("DELETE FROM offers WHERE product_id = ?1 AND lower(store_name) = lower(?2)").bind(pid, store_name || "Mağaza").run();
+    const cleanStore = cleanStoreName(store_name, primary_url);
+    const cleanSeller = cleanStoreName(seller_name || cleanStore, primary_url);
+    await db.prepare("DELETE FROM offers WHERE product_id = ?1 AND lower(store_name) = lower(?2)").bind(pid, cleanStore).run();
     await db
       .prepare("INSERT INTO offers (product_id, store_name, seller_name, price_try, shipping_try, in_stock, url, updated_at) VALUES (?1, ?2, ?3, ?4, 0, 1, ?5, ?6)")
-      .bind(pid, store_name || "Mağaza", seller_name || store_name || "Mağaza", price_try, primary_url || "", now)
+      .bind(pid, cleanStore, cleanSeller, price_try, primary_url || "", now)
       .run();
-    await db
-      .prepare("INSERT INTO price_history (product_id, ts, price_try, usd_rate, source) VALUES (?1, ?2, ?3, ?4, ?5)")
-      .bind(pid, now, price_try, Math.max(1, usd_rate || 35), source || "cloud")
-      .run();
+    // Fiyat değişmediyse son 24 saat içinde gereksiz tekrar satırı yazma
+    const lastHist = await db
+      .prepare("SELECT price_try, ts FROM price_history WHERE product_id = ?1 ORDER BY id DESC LIMIT 1")
+      .bind(pid)
+      .first();
+    const lastAgeMs = lastHist?.ts ? Date.now() - new Date(lastHist.ts).getTime() : 999_999_999;
+    const priceChanged = !lastHist || Math.abs(Number(lastHist.price_try) - price_try) >= 0.5 || lastAgeMs > 24 * 3600_000;
+    if (priceChanged) {
+      await db
+        .prepare("INSERT INTO price_history (product_id, ts, price_try, usd_rate, source) VALUES (?1, ?2, ?3, ?4, ?5)")
+        .bind(pid, now, price_try, Math.max(1, usd_rate || 51), source || "cloud")
+        .run();
+    }
 
     const targetP = existing?.target_price_try != null ? Number(existing.target_price_try) : null;
     if (targetP && price_try <= targetP) {
@@ -848,7 +893,7 @@ export default {
         const inviteCode = String(b.invite_code || "").trim().toUpperCase();
 
         if (username.length < 3) return json({ error: "Kullanıcı adı en az 3 karakter olmalı." }, 400);
-        if (password.length < 4) return json({ error: "Şifre en az 4 karakter olmalı." }, 400);
+        if (password.length < 6) return json({ error: "Şifre en az 6 karakter olmalı." }, 400);
 
         const existingUser = await env.DB.prepare("SELECT id FROM users WHERE username = ?1").bind(username).first();
         if (existingUser) return json({ error: "Bu kullanıcı adı zaten alınmış." }, 409);
@@ -1401,6 +1446,12 @@ export default {
         }
         const usedMatch = path.match(/^\/api\/used\/(\d+)$/);
         if (method === "DELETE" && usedMatch) {
+          const uRow = await env.DB.prepare("SELECT product_id FROM used_listings WHERE id = ?1").bind(Number(usedMatch[1])).first();
+          if (!uRow) return json({ error: "Kayıt bulunamadı." }, 404);
+          const pRow = await env.DB.prepare("SELECT workspace_id FROM products WHERE id = ?1").bind(uRow.product_id).first();
+          if (!pRow || !visibleWs.includes(Number(pRow.workspace_id || 1))) {
+            return json({ error: "Bu kaydı silme yetkin yok." }, 403);
+          }
           await env.DB.prepare("DELETE FROM used_listings WHERE id = ?1").bind(Number(usedMatch[1])).run();
           return json({ ok: true });
         }
@@ -1450,7 +1501,7 @@ export default {
           const [archRes, tgRes, st] = await Promise.all([
             env.DB.prepare("SELECT * FROM discover_archive ORDER BY seen_at DESC LIMIT 30").all(),
             env.DB.prepare("SELECT * FROM telegram_deals WHERE channel != 'ucuz_ucak' AND price_try > 0 ORDER BY posted_at DESC LIMIT 45").all(),
-            getSettings(env.DB),
+            loadSettings(env.DB, activeUser.id),
           ]);
           const muted = String(st?.discover_muted || "")
             .split(",")
@@ -1522,27 +1573,37 @@ export default {
           }
           const [vRes, st] = await Promise.all([
             env.DB.prepare("SELECT * FROM user_event_votes WHERE workspace_id = ?1").bind(voteWs).all(),
-            getSettings(env.DB),
+            loadSettings(env.DB, activeUser.id),
           ]);
           const radarList = String(st?.artist_radar || "")
             .split(",")
             .map((x) => x.trim().toLowerCase())
             .filter((x) => x.length >= 2);
+          const blackList = String(st?.event_blacklist || "")
+            .split(",")
+            .map((x) => x.trim().toLowerCase())
+            .filter((x) => x.length >= 2);
           const vMap = new Map((vRes.results || []).map((v) => [v.event_id, v]));
-          return json((evRes.results || []).map((e) => {
-            const v = vMap.get(e.id);
-            const cleanTitle = decodeHtmlEntities(e.title);
-            const low = `${cleanTitle} ${e.venue || ""}`.toLowerCase();
-            const matchesRadar = radarList.some((r) => low.includes(r));
-            return {
-              ...e,
-              title: cleanTitle,
-              matches_radar: matchesRadar,
-              vote_metehan: v?.vote_metehan || "",
-              vote_ilayda: v?.vote_ilayda || "",
-              ticket_bought: Boolean(v?.ticket_bought),
-            };
-          }));
+          return json(
+            (evRes.results || [])
+              .map((e) => {
+                const v = vMap.get(e.id);
+                const cleanTitle = decodeHtmlEntities(e.title);
+                const low = `${cleanTitle} ${e.venue || ""}`.toLowerCase();
+                const cat = /spor kulübü|basketbol|efes|fenerbahçe|galatasaray|beşiktaş|voleybol/.test(low) ? "spor" : e.category;
+                const matchesRadar = radarList.some((r) => low.includes(r));
+                return {
+                  ...e,
+                  title: cleanTitle,
+                  category: cat,
+                  matches_radar: matchesRadar,
+                  vote_metehan: v?.vote_metehan || "",
+                  vote_ilayda: v?.vote_ilayda || "",
+                  ticket_bought: Boolean(v?.ticket_bought),
+                };
+              })
+              .filter((e) => !blackList.some((b) => e.title.toLowerCase().includes(b)))
+          );
         }
         if (method === "POST" && path === "/api/events/vote") {
           const voteWs = activeUser.role === "partner" && activeUser.partner_workspace_id ? Number(activeUser.partner_workspace_id) : activeUser.id;
@@ -1552,11 +1613,11 @@ export default {
             .bind(voteWs, b.eventId)
             .run();
           if (b.who) {
-            const col = String(b.who).toLowerCase() === "ilayda" ? "vote_ilayda" : "vote_metehan";
+            const col = activeUser.role === "partner" ? "vote_ilayda" : "vote_metehan";
             await env.DB.prepare(`UPDATE user_event_votes SET ${col} = ?1 WHERE workspace_id = ?2 AND event_id = ?3`).bind(b.vote || "", voteWs, b.eventId).run();
             if (b.vote === "go" && activeUser.role === "partner" && activeUser.partner_workspace_id) {
               const evRow = await env.DB.prepare("SELECT title FROM webview_events WHERE id = ?1").bind(b.eventId).first();
-              await sendUserNtfy(env.DB, Number(activeUser.partner_workspace_id), "🎟️ Gidelim Oyu!", `${activeUser.display_name} bu etkinliğe 'Gidelim' dedi: ${evRow?.title || "Etkinlik"}`, ["tickets", "heart"]);
+              await sendUserNtfy(env.DB, Number(activeUser.partner_workspace_id), "🎟️ Gidelim Oyu!", `${activeUser.display_name} bu etkinliğe 'Gidelim' dedi: ${evRow?.title || "Etkinlik"}`, ["tickets", "heart"], "partner_events");
             }
           }
           if (b.ticketBought !== undefined && b.ticketBought !== null) {

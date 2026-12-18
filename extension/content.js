@@ -255,16 +255,17 @@
         saveBtn.textContent = 'Aktarıldı ✓';
       } else {
         const item = extractPageProduct();
-        const r = await fetch(`${BRIDGE}/ingest/product`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(item),
+        const res = await new Promise((resolve) => {
+          chrome.runtime.sendMessage({ type: 'HAYYE_SAVE_CLOUD', product: item }, (r) => resolve(r || {}));
         });
-        const d = await r.json();
-        if (d.ok) {
+        if (res.ok) {
           statusEl.style.color = '#10B981';
-          statusEl.textContent = 'Hayye koleksiyonuna eklendi';
+          statusEl.textContent = 'Buluta (D1) kaydedildi ✓';
           saveBtn.textContent = 'Kaydedildi ✓';
+        } else {
+          statusEl.style.color = '#F59E0B';
+          statusEl.textContent = res.error || 'Yan panelden giriş yapın';
+          saveBtn.textContent = 'Kaydet';
         }
       }
     } catch {

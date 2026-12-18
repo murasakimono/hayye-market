@@ -3,9 +3,9 @@
   <h1>HAYYE MARKET</h1>
   <p><strong>Türkiye'nin Evrensel Fiyat, Stok, Moda/Kozmetik, 2. El &amp; Keşfet İstihbarat İşletim Sistemi</strong></p>
   <p>
-    <img src="https://img.shields.io/badge/version-4.3.0-10B981?style=for-the-badge" alt="Version 4.3.0" />
+    <img src="https://img.shields.io/badge/version-7.3.0-10B981?style=for-the-badge" alt="Version 7.3.0" />
+    <img src="https://img.shields.io/badge/Cloudflare%20Workers%20%2B%20D1-F38020?style=for-the-badge&logo=cloudflare&logoColor=white" alt="Cloudflare Workers + D1" />
     <img src="https://img.shields.io/badge/Tauri%20v2%20%2B%20Rust-080A0D?style=for-the-badge&logo=rust&logoColor=white" alt="Tauri v2 + Rust" />
-    <img src="https://img.shields.io/badge/75%2B%20TR%20Mağaza%20%26%20Bilet-3B82F6?style=for-the-badge" alt="75+ Mağaza & Bilet" />
     <img src="https://img.shields.io/badge/iOS%20%26%20iPadOS%20PWA-11141A?style=for-the-badge&logo=apple&logoColor=white" alt="iOS PWA" />
   </p>
 </div>
@@ -22,19 +22,17 @@
 
 ## Ekosistem Mimarisi
 
-Tek yerel çekirdek (**Rust + gömülü SQLite**), üç senkron yüzey (**Windows Masaüstü**, **65+ Mağazalı Brave Yan Panel Eklentisi**, **iPhone & iPad Safari PWA**):
+Tek bulut çekirdek (**Cloudflare Workers + D1 + Assets**, `https://hayyemarket.com`), üç senkron yüzey (**Windows Masaüstü Tauri v2**, **Brave Aktif Kazıyıcı Eklentisi v7.3**, **iPhone & iPad Safari PWA**):
 
 ```mermaid
 flowchart LR
-    PC["Hayye Market Masaüstü (Tauri v2 + Rust + SQLite)"]
-    DAEMON["Otonom Tarayıcı (SINT 07-09 + Cuma 22:00 Gaming Gecesi)"]
-    EXT["Brave Eklentisi v4.0 (Side Panel + Visual Selector + 2. El Farkı)"]
-    CF["Cloudflare Sabit Tünel (HTTPS)"]
-    IOS["iPhone & iPad PWA (SSE Canlı Senkron + Keşfet + Swipe)"]
+    CF["Cloudflare Workers + D1 (hayyemarket.com — Tek Doğruluk Kaynağı)"]
+    PC["PC Ev-IP Motoru (Tauri v2 + Rust — X-Worker-Key)"]
+    EXT["Brave Eklentisi v7.3 (WAF Kazıyıcı + Yan Panel + Kargo)"]
+    IOS["iPhone & iPad PWA + Web (Çoklu Kullanıcı + ntfy Push)"]
 
-    DAEMON --> PC
-    PC <-->|"Yerel Köprü :47821 + SSE"| EXT
-    PC <-->|"Otomatik Sabit Tünel"| CF
+    CF <-->|"X-Worker-Key + 4 Saatlik Sahne"| PC
+    CF <-->|"X-Worker-Key + Kara Listeli Güvenli Sekme"| EXT
     CF <-->|"5G / Wi-Fi"| IOS
 ```
 

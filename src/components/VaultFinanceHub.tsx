@@ -482,7 +482,7 @@ export const VaultFinanceHub: React.FC<Props> = ({ onToast }) => {
                 <div>
                   <div className="text-xs font-bold">{s.name}</div>
                   <div className="text-[11px]" style={{ color: 'var(--muted)' }}>
-                    Her ayın {s.billing_day}. günü • {s.billing_cycle === 'yearly' ? 'Yıllık' : s.billing_cycle === 'quarterly' ? '3 Aylık' : 'Aylık'}
+                    {s.renewal_date ? `Yenileme: ${s.renewal_date}` : `Her ayın ${s.billing_day}. günü`} • {s.billing_cycle === 'yearly' ? 'Yıllık' : s.billing_cycle === 'quarterly' ? '3 Aylık' : 'Aylık'}
                     {s.card_name ? ` • ${s.card_name}` : ''} •{' '}
                     <span style={{ color: s.days_left <= 3 ? '#F59E0B' : 'var(--muted)' }}>
                       {s.days_left === 0 ? 'Bugün çekiliyor' : `${s.days_left} gün kaldı`}

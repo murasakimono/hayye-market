@@ -42,6 +42,38 @@ chrome.sidePanel
   .setPanelBehavior({ openPanelOnActionClick: true })
   .catch(() => {});
 
+// Sayfa içi "Kaydet" butonundan doğrudan Bulut D1'e kayıt (Tek Doğruluk Kaynağı)
+chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
+  if (msg?.type === "HAYYE_SAVE_CLOUD" && msg.product) {
+    (async () => {
+      try {
+        const st = await chrome.storage.local.get(["hayye_auth_token", "hayye_worker_key"]);
+        const tok = String(st?.hayye_auth_token || "").trim();
+        const wkey = String(st?.hayye_worker_key || "").trim();
+        const headers = { "Content-Type": "application/json" };
+        if (tok) headers["Authorization"] = `Bearer ${tok}`;
+        if (wkey) headers["X-Worker-Key"] = wkey;
+        const r = tok
+          ? await fetch(`${CLOUD_API}/api/track-url`, {
+              method: "POST",
+              headers,
+              body: JSON.stringify({ folderId: 1, url: msg.product.url }),
+            })
+          : await fetch(`${CLOUD_API}/api/sync/push`, {
+              method: "POST",
+              headers,
+              body: JSON.stringify({ products: [{ ...msg.product, primary_url: msg.product.url }] }),
+            });
+        if (r.ok) sendResponse({ ok: true });
+        else sendResponse({ ok: false, error: r.status === 401 ? "Yan panelden giriş yapın" : `HTTP ${r.status}` });
+      } catch {
+        sendResponse({ ok: false, error: "Bulut bağlantı hatası" });
+      }
+    })();
+    return true;
+  }
+});
+
 chrome.alarms.create("hayye-poll", { periodInMinutes: 1 });
 chrome.alarms.onAlarm.addListener((alarm) => {
   if (alarm.name === "hayye-poll") {

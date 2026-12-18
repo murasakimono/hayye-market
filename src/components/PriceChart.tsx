@@ -122,6 +122,11 @@ export const PriceChart: React.FC<PriceChartProps> = ({
           </g>
         ))}
       </svg>
+      <div className="flex items-center justify-between text-[10px] font-mono-num text-[#8F96A3] mt-1 px-1">
+        <span>{pts[0]?.ts ? pts[0].ts.slice(0, 10) : ''}</span>
+        {pts.length > 2 && <span>{pts[Math.floor(pts.length / 2)]?.ts?.slice(0, 10) || ''}</span>}
+        <span>{pts[pts.length - 1]?.ts ? pts[pts.length - 1].ts.slice(0, 10) : ''}</span>
+      </div>
     </div>
   );
 };

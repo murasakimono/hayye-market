@@ -108,10 +108,10 @@ async function inspectActiveTab() {
     pageProduct = res.product;
     selectedSizes.clear();
     const sizesHtml = (pageProduct.sizes || [])
-      .map(s => `<button class="sz ${s.in_stock ? '' : 'out'}" data-sz="${s.size}">${s.size}</button>`)
+      .map(s => `<button class="sz ${s.in_stock ? '' : 'out'}" data-sz="${esc(s.size)}">${esc(s.size)}</button>`)
       .join('');
     box.innerHTML = `
-      <div class="title">${pageProduct.title}</div>
+      <div class="title">${esc(pageProduct.title)}</div>
       <div class="price">${pageProduct.price_try > 0 ? Math.round(pageProduct.price_try).toLocaleString('tr-TR') + ' ₺' : 'Fiyat algılanmadı'}</div>
       ${sizesHtml ? `<span class="lbl">Alarm Kurulacak Bedenler:</span><div class="sizes">${sizesHtml}</div>` : ''}
       <label class="lbl">Hedef Fiyat Alarmı (₺)</label>
@@ -139,16 +139,27 @@ async function inspectActiveTab() {
           target_price_try: Number.isFinite(targetVal) && targetVal > 0 ? targetVal : null,
           source: 'brave_sidepanel',
         };
-        const cloudRes = await fetch(`${CLOUD}/api/sync/push`, {
-          method: 'POST', headers: {'Content-Type':'application/json'},
-          body: JSON.stringify({ products: [bodyObj] }),
-        });
-        fetch(`${BRIDGE}/ingest/product`, {
-          method: 'POST', headers: {'Content-Type':'application/json'},
-          body: JSON.stringify(bodyObj),
-        }).catch(() => {});
-        const d = await cloudRes.json();
-        msg.textContent = d.ok ? '✓ Bulut + PC’ye kaydedildi!' : (d.error || 'Hata');
+        const st = await chrome.storage.local.get(['hayye_auth_token', 'hayye_worker_key']).catch(() => ({}));
+        const tok = String(st?.hayye_auth_token || '').trim();
+        const wkey = String(st?.hayye_worker_key || '').trim();
+        const headers = { 'Content-Type': 'application/json' };
+        if (tok) headers['Authorization'] = `Bearer ${tok}`;
+        if (wkey) headers['X-Worker-Key'] = wkey;
+        const cloudRes = tok
+          ? await fetch(`${CLOUD}/api/track-url`, {
+              method: 'POST', headers,
+              body: JSON.stringify({ folderId: 1, url: pageProduct.url }),
+            })
+          : await fetch(`${CLOUD}/api/sync/push`, {
+              method: 'POST', headers,
+              body: JSON.stringify({ products: [bodyObj] }),
+            });
+        const d = await cloudRes.json().catch(() => ({}));
+        if (!cloudRes.ok) {
+          msg.textContent = cloudRes.status === 401 ? 'Önce aşağıdan giriş yap veya Worker Anahtarı gir!' : (d.error || 'Hata');
+          return;
+        }
+        msg.textContent = '✓ Buluta (D1) kaydedildi!';
         syncThemeAndWatchlist();
       } catch {
         msg.textContent = 'Bulut bağlantısı kurulamadı.';
@@ -157,6 +168,49 @@ async function inspectActiveTab() {
   });
 }
 
+async function initAuthControls() {
+  const st = await chrome.storage.local.get(['hayye_worker_key', 'hayye_auth_token']).catch(() => ({}));
+  const wkEl = document.getElementById('workerKeyInput');
+  if (wkEl && st?.hayye_worker_key) wkEl.value = st.hayye_worker_key;
+  if (!st?.hayye_auth_token && !st?.hayye_worker_key) {
+    const card = document.getElementById('authCard');
+    if (card) card.open = true;
+  }
+  const loginBtn = document.getElementById('loginBtn');
+  if (loginBtn) {
+    loginBtn.onclick = async () => {
+      const msg = document.getElementById('msg');
+      const username = (document.getElementById('loginUser')?.value || '').trim();
+      const password = document.getElementById('loginPass')?.value || '';
+      if (!username || !password) { msg.textContent = 'Kullanıcı adı ve şifre gir.'; return; }
+      msg.textContent = 'Giriş yapılıyor...';
+      try {
+        const r = await fetch(`${CLOUD}/api/auth/login`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ username, password }),
+        });
+        const j = await r.json();
+        if (!r.ok || !j.token) { msg.textContent = j.error || 'Giriş başarısız.'; return; }
+        await chrome.storage.local.set({ hayye_auth_token: j.token });
+        msg.textContent = `Giriş yapıldı: ${j.user?.display_name || username} ✓`;
+        syncThemeAndWatchlist();
+      } catch {
+        msg.textContent = 'Sunucuya erişilemedi.';
+      }
+    };
+  }
+  const saveKeyBtn = document.getElementById('saveKeyBtn');
+  if (saveKeyBtn) {
+    saveKeyBtn.onclick = async () => {
+      const val = (document.getElementById('workerKeyInput')?.value || '').trim();
+      await chrome.storage.local.set({ hayye_worker_key: val });
+      document.getElementById('msg').textContent = val ? 'Worker anahtarı kaydedildi ✓' : 'Worker anahtarı temizlendi.';
+    };
+  }
+}
+
+initAuthControls();
 chrome.tabs.onActivated.addListener(() => { inspectActiveTab(); syncThemeAndWatchlist(); });
 chrome.tabs.onUpdated.addListener((_id, info) => { if (info.status === 'complete') inspectActiveTab(); });
 
