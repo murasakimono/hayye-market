@@ -65,6 +65,23 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
     tick().then(() => sendResponse({ ok: true })).catch(() => sendResponse({ ok: false }));
     return true;
   }
+  if (msg?.type === "HAYYE_BRIDGE_POST" && msg.path) {
+    (async () => {
+      try {
+        const cleanPath = String(msg.path).startsWith("/") ? msg.path : `/${msg.path}`;
+        const r = await fetch(`http://127.0.0.1:47821${cleanPath}`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(msg.body || {}),
+        });
+        const data = await r.json().catch(() => ({}));
+        sendResponse({ ok: r.ok, data });
+      } catch {
+        sendResponse({ ok: false, error: "bridge_offline" });
+      }
+    })();
+    return true;
+  }
   if (msg?.type === "HAYYE_SAVE_CLOUD" && msg.product) {
     (async () => {
       try {

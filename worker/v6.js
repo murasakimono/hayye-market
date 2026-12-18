@@ -1,4 +1,45 @@
 // Hayye Market v6.0.0 — Kasa & Piyasa, Portföy, Piyasa İddiası, Abonelik Bekçisi, Kargo Merkezi, Profil/Durum Duvarı & En İyi Av Oylaması
+import { sendWebPushToUser } from "./webpush.js";
+
+function addMonthsClamped(year, month0, day, deltaMonths) {
+  const targetM = month0 + deltaMonths;
+  const y = year + Math.floor(targetM / 12);
+  const m = ((targetM % 12) + 12) % 12;
+  const lastDay = new Date(Date.UTC(y, m + 1, 0)).getUTCDate();
+  return new Date(Date.UTC(y, m, Math.min(day, lastDay)));
+}
+
+export function computeNextDue(sub, nowDate = new Date()) {
+  const todayUtc = Date.UTC(nowDate.getUTCFullYear(), nowDate.getUTCMonth(), nowDate.getUTCDate());
+  const cycle = sub.billing_cycle === "yearly" ? "yearly" : sub.billing_cycle === "quarterly" ? "quarterly" : "monthly";
+  const stepMonths = cycle === "yearly" ? 12 : cycle === "quarterly" ? 3 : 1;
+  const day = Math.min(31, Math.max(1, Number(sub.billing_day || 1)));
+
+  let dt;
+  let rolled = false;
+  const renStr = String(sub.renewal_date || "").trim();
+  if (/^\d{4}-\d{2}-\d{2}$/.test(renStr)) {
+    const [yy, mm, dd] = renStr.split("-").map(Number);
+    dt = new Date(Date.UTC(yy, mm - 1, dd));
+    let guard = 0;
+    while (dt.getTime() < todayUtc && guard < 48) {
+      dt = addMonthsClamped(dt.getUTCFullYear(), dt.getUTCMonth(), dd, stepMonths);
+      rolled = true;
+      guard++;
+    }
+  } else {
+    dt = addMonthsClamped(nowDate.getUTCFullYear(), nowDate.getUTCMonth(), day, 0);
+    if (dt.getTime() < todayUtc) {
+      dt = addMonthsClamped(nowDate.getUTCFullYear(), nowDate.getUTCMonth(), day, stepMonths);
+    }
+  }
+  const daysLeft = Math.max(0, Math.round((dt.getTime() - todayUtc) / 86400_000));
+  return {
+    next_due_iso: dt.toISOString().slice(0, 10),
+    days_left: daysLeft,
+    rolled,
+  };
+}
 
 const CARRIER_URLS = {
   hepsijet: (no) => `https://www.hepsijet.com/gonderi-takibi/${encodeURIComponent(no)}`,
@@ -262,46 +303,56 @@ export async function handleV6Routes(request, env, path, method, user, json) {
 
   // 4. Abonelik & Sabit Gider Bekçisi
   if (path === "/api/subscriptions" && method === "GET") {
-    const res = await env.DB.prepare("SELECT * FROM subscriptions WHERE user_id = ?1 AND active = 1 ORDER BY billing_day ASC")
+    const res = await env.DB.prepare("SELECT * FROM subscriptions WHERE user_id = ?1 AND active = 1")
       .bind(user.id)
       .all();
     const items = res.results || [];
-    const todayDay = new Date().getDate();
     let monthlyTotal = 0;
     const enriched = [];
     for (const s of items) {
       const amt = Number(s.amount_try || 0);
       const monthly = s.billing_cycle === "yearly" ? amt / 12 : s.billing_cycle === "quarterly" ? amt / 3 : amt;
       monthlyTotal += monthly;
-      let daysLeft = Number(s.billing_day || 1) - todayDay;
-      if (daysLeft < 0) daysLeft += 30;
-      let renDate = String(s.renewal_date || "");
-      // #2.4 Yenileme tarihi geçmişse periyodu kadar otomatik ileri sar ve D1'de güncelle
-      if (renDate && /^\d{4}-\d{2}-\d{2}$/.test(renDate)) {
-        let dt = new Date(`${renDate}T00:00:00Z`);
-        let rolled = false;
-        let guard = 0;
-        while (dt.getTime() < Date.now() - 86400_000 && guard < 24) {
-          if (s.billing_cycle === "yearly") dt.setUTCFullYear(dt.getUTCFullYear() + 1);
-          else if (s.billing_cycle === "quarterly") dt.setUTCMonth(dt.getUTCMonth() + 3);
-          else dt.setUTCMonth(dt.getUTCMonth() + 1);
-          rolled = true;
-          guard++;
-        }
-        if (rolled) {
-          renDate = dt.toISOString().slice(0, 10);
-          await env.DB.prepare("UPDATE subscriptions SET renewal_date = ?1 WHERE id = ?2").bind(renDate, s.id).run();
-        }
-        daysLeft = Math.max(0, Math.ceil((dt.getTime() - Date.now()) / 86400_000));
+      const due = computeNextDue(s);
+      if (due.rolled) {
+        await env.DB.prepare("UPDATE subscriptions SET renewal_date = ?1 WHERE id = ?2").bind(due.next_due_iso, s.id).run();
       }
-      enriched.push({ ...s, renewal_date: renDate, monthly_try: monthly, days_left: daysLeft });
+      const cycleWarning =
+        s.billing_cycle === "monthly" && /3\s*ayl[ıi]k/i.test(String(s.name || ""))
+          ? "quarterly"
+          : s.billing_cycle === "monthly" && /y[ıi]ll[ıi]k/i.test(String(s.name || ""))
+          ? "yearly"
+          : null;
+      enriched.push({
+        ...s,
+        renewal_date: due.next_due_iso,
+        next_due_iso: due.next_due_iso,
+        monthly_try: monthly,
+        days_left: due.days_left,
+        cycle_warning: cycleWarning,
+      });
     }
+    enriched.sort((a, b) => a.days_left - b.days_left);
     return json({
       items: enriched,
       monthly_total_try: monthlyTotal,
       yearly_total_try: monthlyTotal * 12,
       upcoming: enriched.filter((x) => x.days_left <= 5),
     });
+  }
+
+  const subPatch = path.match(/^\/api\/subscriptions\/(\d+)$/);
+  if (subPatch && method === "PATCH") {
+    const b = await request.json();
+    const sid = Number(subPatch[1]);
+    const cycle = b.billing_cycle === "yearly" ? "yearly" : b.billing_cycle === "quarterly" ? "quarterly" : "monthly";
+    const ren = String(b.renewal_date || "").trim().slice(0, 10);
+    await env.DB.prepare(
+      "UPDATE subscriptions SET billing_cycle = ?1, renewal_date = CASE WHEN ?2 != '' THEN ?2 ELSE renewal_date END WHERE id = ?3 AND user_id = ?4"
+    )
+      .bind(cycle, ren, sid, user.id)
+      .run();
+    return json({ ok: true });
   }
 
   if (path === "/api/subscriptions" && method === "POST") {
@@ -463,7 +514,9 @@ export async function handleV6Routes(request, env, path, method, user, json) {
     let topic = String(row?.ntfy_topic || "").trim();
     if (!topic) {
       const slug = String(row?.username || "uye").toLowerCase().replace(/[^a-z0-9]/g, "").slice(0, 12) || "uye";
-      const rand = Math.random().toString(36).slice(2, 8);
+      const bytes = new Uint8Array(12);
+      crypto.getRandomValues(bytes);
+      const rand = Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("").slice(0, 18);
       topic = `hayye-${slug}-${rand}`;
       await env.DB.prepare("UPDATE users SET ntfy_topic = ?1 WHERE id = ?2").bind(topic, user.id).run();
     }
@@ -615,21 +668,47 @@ export async function handleV6Routes(request, env, path, method, user, json) {
     return json({ ok: true, id: evId, title });
   }
 
-  // 11. Kıyafet Beden Stoğu Alarmı (watch_size)
+  // 11. Kıyafet Beden Stoğu Alarmı (watch_size) — sahiplik kontrolüyle
   const watchSizeM = path.match(/^\/api\/products\/(\d+)\/watch-size$/);
   if (watchSizeM && method === "POST") {
+    const pid = Number(watchSizeM[1]);
+    const pRow = await env.DB.prepare("SELECT workspace_id FROM products WHERE id = ?1").bind(pid).first();
+    if (!pRow) return json({ error: "Ürün bulunamadı." }, 404);
+    const allowedWs = [Number(user.id)];
+    if (user.role === "admin") {
+      const partners = (await env.DB.prepare("SELECT id FROM users WHERE partner_workspace_id = ?1").bind(user.id).all()).results || [];
+      for (const pr of partners) allowedWs.push(Number(pr.id));
+    }
+    if (!allowedWs.includes(Number(pRow.workspace_id || 0))) {
+      return json({ error: "Bu üründe beden alarmı kurma yetkin yok." }, 403);
+    }
     const b = await request.json();
     const sz = String(b.size || "").trim().toUpperCase().slice(0, 16);
-    await env.DB.prepare("UPDATE products SET watch_size = ?1 WHERE id = ?2").bind(sz, Number(watchSizeM[1])).run();
+    await env.DB.prepare("UPDATE products SET watch_size = ?1 WHERE id = ?2").bind(sz, pid).run();
     return json({ ok: true, watch_size: sz });
   }
 
-  // 12. Kişisel Bildirim Tercihleri & Sessiz Saatler (00:00–08:00 TR)
+  // 12. Kişisel Bildirim Tercihleri & Sessiz Saatler (00:00–08:00 TR) + Kategori İstatistikleri
   if (path === "/api/ntfy/prefs" && method === "GET") {
     const row = await env.DB.prepare("SELECT ntfy_prefs_json FROM users WHERE id = ?1").bind(user.id).first();
     let prefs = { price_drop: true, subscriptions: true, watch_size: true, partner_events: true, quiet_hours: true };
     try { prefs = { ...prefs, ...JSON.parse(row?.ntfy_prefs_json || "{}") }; } catch {}
-    return json(prefs);
+    const weekAgo = new Date(Date.now() - 7 * 86400_000).toISOString();
+    const logRows = (
+      await env.DB.prepare(
+        `SELECT category, MAX(sent_at) as last_sent,
+                SUM(CASE WHEN sent_at >= ?2 THEN 1 ELSE 0 END) as week_count
+         FROM notification_logs WHERE user_id = ?1 GROUP BY category`
+      )
+        .bind(user.id, weekAgo)
+        .all()
+        .catch(() => ({ results: [] }))
+    ).results || [];
+    const stats = {};
+    for (const r of logRows) {
+      stats[r.category] = { last_sent: r.last_sent || "", week_count: Number(r.week_count || 0) };
+    }
+    return json({ ...prefs, stats });
   }
   if (path === "/api/ntfy/prefs" && method === "POST") {
     const b = await request.json();
@@ -653,7 +732,7 @@ export async function handleV6Routes(request, env, path, method, user, json) {
     if (!imageB64) return json({ error: "Görsel verisi boş." }, 400);
     try {
       const gr = await fetch(
-        `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=${encodeURIComponent(apiKey)}`,
+        `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(apiKey)}`,
         {
           method: "POST",
           headers: { "Content-Type": "application/json" },
@@ -847,51 +926,110 @@ export async function handleV6Routes(request, env, path, method, user, json) {
   return null;
 }
 
-export async function sendUserNtfy(db, userId, title, message, tags = ["bell"], category = "price_drop") {
+export async function sendUserNtfy(db, userId, title, message, tags = ["bell"], category = "price_drop", env = null) {
   try {
     const row = await db.prepare("SELECT ntfy_topic, ntfy_prefs_json FROM users WHERE id = ?1").bind(userId).first();
     const topic = String(row?.ntfy_topic || "").trim();
-    if (!topic) return false;
     let prefs = { price_drop: true, subscriptions: true, watch_size: true, partner_events: true, quiet_hours: true };
     try { prefs = { ...prefs, ...JSON.parse(row?.ntfy_prefs_json || "{}") }; } catch {}
     if (category && prefs[category] === false) return false;
-    // Sessiz saatler (TR UTC+3: 00:00 - 07:59)
+
+    const cleanTitle = String(title || "Hayye Market").slice(0, 100);
+    const cleanMsg = String(message || "").slice(0, 300);
+    const nowIso = new Date().toISOString();
+
+    // Sessiz saatler (TR UTC+3: 00:00 - 07:59) -> silme, pending_notifications kuyruğuna yaz!
     if (prefs.quiet_hours) {
       const trHour = (new Date().getUTCHours() + 3) % 24;
-      if (trHour >= 0 && trHour < 8) return false;
+      if (trHour >= 0 && trHour < 8) {
+        await db
+          .prepare(
+            "INSERT INTO pending_notifications (user_id, category, title, message, url, created_at) VALUES (?1,?2,?3,?4,'https://hayyemarket.com',?5)"
+          )
+          .bind(userId, category || "price_drop", cleanTitle, cleanMsg, nowIso)
+          .run()
+          .catch(() => {});
+        return true;
+      }
     }
-    const r = await fetch("https://ntfy.sh", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        topic,
-        title: String(title || "Hayye Market").slice(0, 100),
-        message: String(message || "").slice(0, 300),
-        priority: 4,
-        tags,
-        click: "https://hayyemarket.com",
-      }),
-    });
-    return r.ok;
+
+    let ok = false;
+    if (topic) {
+      const r = await fetch("https://ntfy.sh", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          topic,
+          title: cleanTitle,
+          message: cleanMsg,
+          priority: 4,
+          tags,
+          click: "https://hayyemarket.com",
+        }),
+      });
+      if (r.ok) {
+        ok = true;
+        await db
+          .prepare("INSERT INTO notification_logs (user_id, category, channel, sent_at) VALUES (?1,?2,'ntfy',?3)")
+          .bind(userId, category || "price_drop", nowIso)
+          .run()
+          .catch(() => {});
+      }
+    }
+
+    // Gerçek VAPID Web Push (iPhone PWA / Tarayıcı)
+    if (env) {
+      const pushCount = await sendWebPushToUser(env, userId, cleanTitle, cleanMsg, "https://hayyemarket.com");
+      if (pushCount > 0) {
+        ok = true;
+        await db
+          .prepare("INSERT INTO notification_logs (user_id, category, channel, sent_at) VALUES (?1,?2,'webpush',?3)")
+          .bind(userId, category || "price_drop", nowIso)
+          .run()
+          .catch(() => {});
+      }
+    }
+
+    return ok;
   } catch {
     return false;
   }
 }
 
-export async function runDailySubscriptionNtfy(db) {
+export async function flushPendingNotifications(db, env = null) {
+  const trHour = (new Date().getUTCHours() + 3) % 24;
+  if (trHour < 8) return 0;
+  const rows = (
+    await db.prepare("SELECT * FROM pending_notifications ORDER BY id ASC LIMIT 40").all().catch(() => ({ results: [] }))
+  ).results || [];
+  let sent = 0;
+  for (const r of rows) {
+    await db.prepare("DELETE FROM pending_notifications WHERE id = ?1").bind(r.id).run().catch(() => {});
+    const ok = await sendUserNtfy(db, r.user_id, r.title, r.message, ["bell"], r.category, env);
+    if (ok) sent++;
+  }
+  return sent;
+}
+
+export async function runDailySubscriptionNtfy(db, env = null) {
   const now = new Date();
   // Sadece TR saati ~12:00 civarı (UTC 09:00-09:29) günde 1 kez çalıştır
   if (now.getUTCHours() !== 9 || now.getUTCMinutes() >= 30) return 0;
-  const tomorrowDay = new Date(now.getTime() + 86400000).getUTCDate();
-  const subs = (await db.prepare("SELECT user_id, name, amount_try FROM subscriptions WHERE active = 1 AND billing_day = ?1").bind(tomorrowDay).all()).results || [];
+  const subs = (
+    await db.prepare("SELECT * FROM subscriptions WHERE active = 1").all()
+  ).results || [];
   let sent = 0;
   for (const s of subs) {
+    const due = computeNextDue(s, now);
+    if (due.days_left !== 1) continue;
     const ok = await sendUserNtfy(
       db,
       s.user_id,
       "📦 Yarın Abonelik Ödemen Var",
-      `${s.name} yarın yenileniyor (${Math.round(Number(s.amount_try || 0))} ₺).`,
-      ["credit_card", "calendar"]
+      `${s.name} yarın (${due.next_due_iso}) yenileniyor (${Math.round(Number(s.amount_try || 0))} ₺).`,
+      ["credit_card", "calendar"],
+      "subscriptions",
+      env
     );
     if (ok) sent++;
   }

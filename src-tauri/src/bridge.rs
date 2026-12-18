@@ -502,14 +502,50 @@ pub fn spawn_bridge_server() {
                 continue;
             };
             tokio::spawn(async move {
-                let mut buf = vec![0u8; 131072];
-                let Ok(n) = stream.read(&mut buf).await else {
-                    return;
-                };
-                if n == 0 {
+                // Content-Length kadar tam gövdeyi döngüyle oku (max 8 MB)
+                let mut raw = Vec::with_capacity(8192);
+                let mut tmp = [0u8; 16384];
+                let mut header_end: Option<usize> = None;
+                let mut content_length: usize = 0;
+                const MAX_REQ_BYTES: usize = 8 * 1024 * 1024;
+                loop {
+                    let read_res = tokio::time::timeout(
+                        std::time::Duration::from_secs(5),
+                        stream.read(&mut tmp),
+                    )
+                    .await;
+                    let Ok(Ok(n)) = read_res else {
+                        break;
+                    };
+                    if n == 0 {
+                        break;
+                    }
+                    raw.extend_from_slice(&tmp[..n]);
+                    if header_end.is_none() {
+                        if let Some(pos) = raw.windows(4).position(|w| w == b"\r\n\r\n") {
+                            header_end = Some(pos + 4);
+                            let hdr_text = String::from_utf8_lossy(&raw[..pos]);
+                            for line in hdr_text.lines().skip(1) {
+                                if let Some((k, v)) = line.split_once(':') {
+                                    if k.trim().eq_ignore_ascii_case("content-length") {
+                                        content_length = v.trim().parse::<usize>().unwrap_or(0);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if let Some(he) = header_end {
+                        if raw.len() >= he + content_length || raw.len() >= MAX_REQ_BYTES {
+                            break;
+                        }
+                    } else if raw.len() >= 65536 {
+                        break;
+                    }
+                }
+                if raw.is_empty() {
                     return;
                 }
-                let req_str = String::from_utf8_lossy(&buf[..n]).to_string();
+                let req_str = String::from_utf8_lossy(&raw).to_string();
                 let mut lines = req_str.lines();
                 let first = lines.next().unwrap_or("");
                 let mut parts = first.split_whitespace();
@@ -519,8 +555,52 @@ pub fn spawn_bridge_server() {
                 let path = path_split.next().unwrap_or("/");
                 let query_str = path_split.next().unwrap_or("");
 
+                // Host ve Origin başlıklarını çıkar (DNS rebinding ve CSRF koruması)
+                let mut host_hdr = String::new();
+                let mut origin_hdr = String::new();
+                let mut sec_fetch_site = String::new();
+                for line in req_str.split("\r\n\r\n").next().unwrap_or("").lines().skip(1) {
+                    if let Some((k, v)) = line.split_once(':') {
+                        let kl = k.trim().to_ascii_lowercase();
+                        let val = v.trim().to_string();
+                        if kl == "host" {
+                            host_hdr = val;
+                        } else if kl == "origin" {
+                            origin_hdr = val;
+                        } else if kl == "sec-fetch-site" {
+                            sec_fetch_site = val.to_ascii_lowercase();
+                        }
+                    }
+                }
+
+                const ALLOWED_EXT_ORIGIN: &str = "chrome-extension://cfmegolkihdkplhcdlpkbhkcdjognfek";
+                let host_ok = host_hdr.eq_ignore_ascii_case("127.0.0.1:47821")
+                    || host_hdr.eq_ignore_ascii_case("localhost:47821");
+                let is_allowed_origin = |orig: &str| -> bool {
+                    orig.is_empty()
+                        || orig == "https://hayyemarket.com"
+                        || orig == "https://www.hayyemarket.com"
+                        || orig == ALLOWED_EXT_ORIGIN
+                        || orig == "http://localhost:1425"
+                        || orig == "http://tauri.localhost"
+                        || orig == "https://tauri.localhost"
+                };
+                if !host_ok || !is_allowed_origin(&origin_hdr) {
+                    let deny = "HTTP/1.1 403 Forbidden\r\nContent-Type: application/json\r\nContent-Length: 23\r\nConnection: close\r\n\r\n{\"error\":\"forbidden\"}";
+                    let _ = stream.write_all(deny.as_bytes()).await;
+                    return;
+                }
+                let cors_origin = if !origin_hdr.is_empty() {
+                    origin_hdr.as_str()
+                } else {
+                    "https://hayyemarket.com"
+                };
+
                 if method == "GET" && path == "/api/events" {
-                    let hdr = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-cache\r\nConnection: keep-alive\r\nAccess-Control-Allow-Origin: https://hayyemarket.com\r\n\r\n";
+                    let hdr = format!(
+                        "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-cache\r\nConnection: keep-alive\r\nAccess-Control-Allow-Origin: {}\r\n\r\n",
+                        cors_origin
+                    );
                     if stream.write_all(hdr.as_bytes()).await.is_err() {
                         return;
                     }
@@ -570,16 +650,23 @@ pub fn spawn_bridge_server() {
                 } else if method == "GET" && path == "/manifest.webmanifest" {
                     ("200 OK", "application/manifest+json", MANIFEST_JSON.to_string())
                 } else if method == "GET" && path == "/ping" {
-                    ("200 OK", "application/json", r#"{"ok":true,"app":"Hayye Market","version":"9.4.0"}"#.to_string())
+                    ("200 OK", "application/json", r#"{"ok":true,"app":"Hayye Market","version":"10.0.0"}"#.to_string())
                 } else if method == "GET" && path == "/local-worker-key" {
-                    let key = std::env::var("LOCALAPPDATA")
-                        .ok()
-                        .map(|d| std::path::PathBuf::from(d).join("HayyeMarket").join("worker_key.txt"))
-                        .and_then(|p| std::fs::read_to_string(p).ok())
-                        .map(|s| s.trim().to_string())
-                        .unwrap_or_default();
-                    let body = serde_json::json!({ "ok": !key.is_empty(), "key": key }).to_string();
-                    ("200 OK", "application/json", body)
+                    // Yalnızca Brave eklentisi (veya cross-site olmayan yerel servis çalışanı) erişebilir
+                    let ext_ok = origin_hdr == ALLOWED_EXT_ORIGIN
+                        || (origin_hdr.is_empty() && sec_fetch_site != "cross-site");
+                    if !ext_ok {
+                        ("403 Forbidden", "application/json", r#"{"ok":false,"error":"forbidden_origin"}"#.to_string())
+                    } else {
+                        let key = std::env::var("LOCALAPPDATA")
+                            .ok()
+                            .map(|d| std::path::PathBuf::from(d).join("HayyeMarket").join("worker_key.txt"))
+                            .and_then(|p| std::fs::read_to_string(p).ok())
+                            .map(|s| s.trim().to_string())
+                            .unwrap_or_default();
+                        let body = serde_json::json!({ "ok": !key.is_empty(), "key": key }).to_string();
+                        ("200 OK", "application/json", body)
+                    }
                 } else if method == "POST" && path == "/api/webview-scan-empty" {
                     if let Ok(v) = serde_json::from_str::<serde_json::Value>(body_str) {
                         let sid = v["site_id"].as_str().unwrap_or("");
@@ -1068,9 +1155,10 @@ pub fn spawn_bridge_server() {
                 };
 
                 let resp = format!(
-                    "HTTP/1.1 {}\r\nContent-Type: {}\r\nAccess-Control-Allow-Origin: https://hayyemarket.com\r\nAccess-Control-Allow-Methods: GET, POST, OPTIONS\r\nAccess-Control-Allow-Headers: Content-Type, Authorization, X-Worker-Key\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                    "HTTP/1.1 {}\r\nContent-Type: {}\r\nAccess-Control-Allow-Origin: {}\r\nVary: Origin\r\nAccess-Control-Allow-Methods: GET, POST, OPTIONS\r\nAccess-Control-Allow-Headers: Content-Type, Authorization, X-Worker-Key\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
                     status,
                     ctype,
+                    cors_origin,
                     body.len(),
                     body
                 );

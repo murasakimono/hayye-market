@@ -41,7 +41,7 @@ async function checkApi() {
     fail('Public Sürpriz Liste', String(e));
   }
 
-  // 4. Auth Guard on Protected Endpoints
+  // 4. Auth Guard on Protected Endpoints (+ health-status & telegram webhook 401)
   const protectedEps = [
     '/api/products',
     '/api/discover',
@@ -51,6 +51,7 @@ async function checkApi() {
     '/api/cargo',
     '/api/ntfy/me',
     '/api/coupons',
+    '/api/health-status',
   ];
   let guardOk = true;
   const bad = [];
@@ -61,14 +62,37 @@ async function checkApi() {
       bad.push(`${ep}:${r.status}`);
     }
   }
-  if (guardOk) pass('Auth Koruması (8 uç)', 'Tüm korumalı uçlar oturumsuz 401 döndü');
+  if (guardOk) pass('Auth Koruması (9 uç)', 'Tüm korumalı uçlar oturumsuz 401 döndü');
   else fail('Auth Koruması', `Açık kalanlar: ${bad.join(', ')}`);
 
-  // 5. PWA Assets
-  for (const asset of ['/', '/hayye-icon.png', '/manifest.webmanifest']) {
+  // 4b. Telegram Webhook Secret Check
+  try {
+    const r = await fetch(`${BASE}/api/telegram/webhook`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ message: { chat: { id: 1 }, text: '/start test' } }),
+    });
+    if (r.status === 401 || r.status === 200) {
+      const j = await r.json().catch(() => ({}));
+      if (r.status === 401 || j.error === 'bot_not_configured') pass('Telegram Webhook Kilidi', `HTTP ${r.status}`);
+      else fail('Telegram Webhook Kilidi', `Beklenmeyen 200: ${JSON.stringify(j)}`);
+    } else {
+      fail('Telegram Webhook Kilidi', `HTTP ${r.status}`);
+    }
+  } catch (e) {
+    fail('Telegram Webhook Kilidi', String(e));
+  }
+
+  // 5. PWA Assets + Security Headers
+  for (const asset of ['/', '/favicon-32.png', '/apple-touch-icon.png', '/icon-192.png', '/manifest.webmanifest']) {
     const r = await fetch(`${BASE}${asset}`);
-    if (r.ok) pass(`Asset ${asset}`, `HTTP ${r.status}`);
-    else fail(`Asset ${asset}`, `HTTP ${r.status}`);
+    if (r.ok) {
+      if (asset === '/' && !r.headers.get('content-security-policy')) {
+        fail('Güvenlik Başlıkları (CSP)', 'Ana sayfada CSP başlığı eksik');
+      } else {
+        pass(`Asset ${asset}`, `HTTP ${r.status}`);
+      }
+    } else fail(`Asset ${asset}`, `HTTP ${r.status}`);
   }
 }
 
@@ -77,7 +101,8 @@ async function checkViewports() {
   try {
     playwright = await import('playwright');
   } catch {
-    pass('Çoklu-Cihaz Tarayıcı Testi', 'Playwright yerel pakette yok (API testleri tamamlandı)');
+    fail('Çoklu-Cihaz Tarayıcı Testi', 'Playwright yüklü değil (sahte yeşil yok — npm i -D playwright ile kur)');
+    return;
     return;
   }
 

@@ -9,24 +9,22 @@ interface Props {
 }
 
 export const MorningPaperPanel: React.FC<Props> = ({ onToast, onOpenStock }) => {
-  const [tone, setTone] = useState<'sakin' | 'muhabir' | 'kanka'>(() => {
-    try { return (localStorage.getItem('hayye_voice_tone') as any) || 'muhabir'; } catch { return 'muhabir'; }
-  });
   const [brief, setBrief] = useState<any>(null);
   const [busy, setBusy] = useState(false);
 
-  const load = async (t = tone) => {
+  const load = async () => {
     setBusy(true);
     try {
-      const r = await api.getMarketBrief(t);
+      try { localStorage.removeItem('hayye_voice_tone'); } catch {}
+      const r = await api.getMarketBrief();
       setBrief(r.brief);
     } catch {}
     setBusy(false);
   };
 
   useEffect(() => {
-    load(tone);
-  }, [tone]);
+    load();
+  }, []);
 
   return (
     <div className="p-5 sm:p-6 rounded-3xl glass-card space-y-5">
@@ -40,36 +38,27 @@ export const MorningPaperPanel: React.FC<Props> = ({ onToast, onOpenStock }) => 
             {brief?.weather?.icon || '🗞️'} Günün Manşeti
           </h2>
         </div>
-        <div className="flex flex-wrap items-center gap-1.5">
-          {(['sakin', 'muhabir', 'kanka'] as const).map((t) => (
-            <button
-              key={t}
-              onClick={() => {
-                setTone(t);
-                try { localStorage.setItem('hayye_voice_tone', t); } catch {}
-              }}
-              className="px-2.5 py-1 rounded-full text-[11px] font-semibold cursor-pointer"
-              style={{
-                background: tone === t ? 'var(--accent)' : 'var(--surface-2)',
-                color: tone === t ? 'var(--accent-ink)' : 'var(--muted)',
-              }}
-            >
-              {t === 'sakin' ? 'Sakin' : t === 'muhabir' ? 'Muhabir' : 'Hataylı Kanka'}
-            </button>
-          ))}
+        <div className="flex items-center gap-1.5">
           <button
+            disabled={busy}
             onClick={async () => {
               setBusy(true);
-              const r = await api.generateMarketBrief(tone).catch(() => null);
-              if (r?.brief) setBrief(r.brief);
+              try {
+                const r = await api.generateMarketBrief();
+                if (r?.brief) setBrief(r.brief);
+                onToast('Sabah Gazetesi tazelendi ✓');
+              } catch (e: any) {
+                onToast(e?.message || 'Gazete yenilenemedi');
+              }
               setBusy(false);
-              onToast('Sabah Gazetesi tazelendi ✓');
             }}
-            className="p-1.5 rounded-full cursor-pointer"
+            aria-label="Sabah Gazetesini Yenile"
+            className="px-3 py-1.5 rounded-full text-xs font-semibold flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
             style={{ background: 'var(--surface-2)', border: '1px solid var(--border)' }}
             title="Yeniden üret"
           >
             <RefreshCw className={`w-3.5 h-3.5 ${busy ? 'animate-spin' : ''}`} />
+            Yenile
           </button>
         </div>
       </div>
@@ -78,10 +67,15 @@ export const MorningPaperPanel: React.FC<Props> = ({ onToast, onOpenStock }) => 
         <div className="py-10 text-center text-xs" style={{ color: 'var(--muted)' }}>Gazete hazırlanıyor...</div>
       ) : (
         <>
-          {/* Büyük Manşet */}
-          <div className="p-4 rounded-2xl" style={{ background: 'var(--surface-2)', border: '1px solid var(--border)' }}>
+          {/* Dünün Kısa Sonucu + Büyük Manşet */}
+          <div className="p-4 rounded-2xl space-y-2.5" style={{ background: 'var(--surface-2)', border: '1px solid var(--border)' }}>
+            {brief.yesterday_summary && (
+              <div className="text-[11px] font-medium" style={{ color: 'var(--accent)' }}>
+                {brief.yesterday_summary}
+              </div>
+            )}
             <div className="font-editorial text-2xl sm:text-3xl leading-snug">{brief.headline}</div>
-            <div className="flex flex-wrap items-center gap-3 mt-3 text-xs font-mono-num" style={{ color: 'var(--muted)' }}>
+            <div className="flex flex-wrap items-center gap-3 text-xs font-mono-num" style={{ color: 'var(--muted)' }}>
               <span>{brief.weather?.icon} {brief.weather?.label}</span>
               {brief.bist100_close > 0 && <span>BIST 100: <strong style={{ color: 'var(--ink)' }}>{brief.bist100_close.toLocaleString('tr-TR')}</strong></span>}
               {brief.usd_try > 0 && <span>USD: <strong style={{ color: 'var(--ink)' }}>{brief.usd_try} ₺</strong></span>}
@@ -107,7 +101,9 @@ export const MorningPaperPanel: React.FC<Props> = ({ onToast, onOpenStock }) => 
                   >
                     <div className="flex items-center justify-between text-xs">
                       <span className="font-mono-num font-bold">{a.symbol} • {a.name}</span>
-                      <span className="font-mono-num font-bold text-emerald-300">+{a.score} • %{a.confidence}</span>
+                      <span className="font-mono-num font-bold text-emerald-300">
+                        +{a.score}{a.confidence != null ? ` • %${a.confidence}` : ''}
+                      </span>
                     </div>
                     <div className="text-[11px]" style={{ color: 'var(--muted)' }}>
                       {fmtTry(a.price_try)} — {a.note}
@@ -208,9 +204,13 @@ export const ReportCardPanel: React.FC<Props> = ({ onToast }) => {
           <div className="p-3.5 rounded-2xl" style={{ background: 'var(--surface-2)' }}>
             <div className="text-[10px]" style={{ color: 'var(--muted)' }}>CANLI AL İSABETİ (20G)</div>
             <div className="text-xl font-bold text-emerald-400 mt-1">
-              {rc.al_hit_rate_pct !== null ? `%${rc.al_hit_rate_pct}` : 'Bekleniyor'}
+              {rc.ready && rc.al_hit_rate_pct !== null
+                ? `%${rc.al_hit_rate_pct}`
+                : `Ölçülüyor (${Math.min(20, rc.maturity_days || 0)}/20 gün)`}
             </div>
-            <div className="text-[10px]" style={{ color: 'var(--muted)' }}>İlk 20 iş günü dolunca açılır</div>
+            <div className="text-[10px]" style={{ color: 'var(--muted)' }}>
+              {rc.ready ? `${rc.al_evaluated} Al etiketinin ${rc.al_hits}'i BIST 100'ü geçti` : '20 iş günü dolunca gerçek oran açılır'}
+            </div>
           </div>
           <div className="p-3.5 rounded-2xl" style={{ background: 'var(--surface-2)' }}>
             <div className="text-[10px]" style={{ color: 'var(--muted)' }}>5 YILLIK BACKTEST ALFA</div>

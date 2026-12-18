@@ -60,6 +60,12 @@ export const V8AutomationPanel: React.FC<Props> = ({ onToast }) => {
     }
   };
 
+  const urlB64ToUint8 = (b64: string) => {
+    const pad = '='.repeat((4 - (b64.length % 4)) % 4);
+    const raw = atob((b64 + pad).replace(/-/g, '+').replace(/_/g, '/'));
+    return Uint8Array.from([...raw].map((c) => c.charCodeAt(0)));
+  };
+
   const handleEnableWebPush = async () => {
     if (typeof Notification === 'undefined' || !('serviceWorker' in navigator)) {
       onToast('Bu tarayıcı yerel Web Push desteklemiyor. iPhone’da Safari → Ana Ekrana Ekle üzerinden açmalısın.');
@@ -73,20 +79,28 @@ export const V8AutomationPanel: React.FC<Props> = ({ onToast }) => {
     }
     try {
       const reg = await navigator.serviceWorker.ready;
-      await reg.showNotification('Hayye Market Push Aktif! 🔔', {
-        body: 'Fiyat düşüşleri ve özel gün uyarıları artık doğrudan cihazına gelecek.',
-        icon: '/hayye-icon.png',
-      });
-      // Register synthetic/real push endpoint in D1
-      const sub = await reg.pushManager?.getSubscription().catch(() => null);
+      let sub = await reg.pushManager?.getSubscription().catch(() => null);
+      const vapidPub = String(pushStatus?.vapid_public_key || '').trim();
+      if (!sub && vapidPub && reg.pushManager) {
+        sub = await reg.pushManager
+          .subscribe({ userVisibleOnly: true, applicationServerKey: urlB64ToUint8(vapidPub) })
+          .catch(() => null);
+      }
+      const subJson = sub ? sub.toJSON() : null;
       await api.savePushSubscription({
-        endpoint: sub?.endpoint || `pwa-local://${navigator.userAgent.slice(0, 48)}`,
+        endpoint: subJson?.endpoint || `pwa-local://${navigator.userAgent.slice(0, 48)}`,
+        keys: subJson?.keys,
         device_label: /iPhone|iPad/i.test(navigator.userAgent) ? 'iPhone / iPad Safari PWA' : 'Masaüstü Tarayıcı',
       });
+      await reg.showNotification('Hayye Market Push Aktif! 🔔', {
+        body: 'Gerçek VAPID Web Push etkinleştirildi — fiyat düşüşleri ve alarmlar doğrudan cihazına gelecek.',
+        icon: '/icon-192.png',
+        badge: '/badge-96.png',
+      });
       await loadAll();
-      onToast('Yerel PWA bildirimleri etkinleştirildi ✓');
+      onToast(subJson?.keys?.p256dh ? 'Gerçek VAPID Web Push etkinleştirildi ✓' : 'Yerel PWA bildirimleri etkinleştirildi ✓');
     } catch {
-      onToast('Bildirim izni verildi! Ana Ekrana Ekle modunda arka plan push desteklenir.');
+      onToast('Bildirim izni verildi! iPhone’da Ana Ekrana Ekle (PWA) üzerinden açmalısın.');
     }
   };
 
@@ -305,26 +319,43 @@ export const V8AutomationPanel: React.FC<Props> = ({ onToast }) => {
             <br />
             Durum: {tgStatus?.bot_configured ? '✅ Bot Token Aktif' : '⏳ BotFather Token Bekliyor (Worker Secret: TELEGRAM_BOT_TOKEN)'}
           </div>
-          <div className="flex gap-2">
-            <input
-              value={tgChatInput}
-              onChange={(e) => setTgChatInput(e.target.value)}
-              placeholder="Telegram Chat ID (opsiyonel)"
-              className="flex-1 px-3 py-1.5 rounded-xl text-xs font-mono-num bg-transparent focus:outline-none"
-              style={{ border: '1px solid var(--border)', color: 'var(--ink)' }}
-            />
+          <div className="flex flex-wrap gap-2">
             <button
               onClick={async () => {
-                await api.linkTelegramManual(tgChatInput.trim());
-                await loadAll();
-                onToast(tgChatInput.trim() ? 'Telegram Chat ID bağlandı ✓' : 'Telegram bağlantısı kaldırıldı.');
+                try {
+                  const r = await api.createTelegramLinkCode();
+                  setTgChatInput(r.command);
+                  navigator.clipboard?.writeText(r.command).catch(() => {});
+                  onToast(`10 dk geçerli kod kopyalandı: ${r.command}`);
+                } catch (e: any) {
+                  onToast(e?.message || 'Kod üretilemedi.');
+                }
               }}
-              className="px-3 py-1.5 rounded-xl text-xs font-semibold cursor-pointer"
-              style={{ background: 'var(--ink)', color: 'var(--bg)' }}
+              className="flex-1 px-3 py-2 rounded-xl text-xs font-semibold cursor-pointer"
+              style={{ background: 'var(--accent)', color: 'var(--accent-ink)' }}
             >
-              Kaydet
+              🔐 Tek Kullanımlık Bağlama Kodu Üret (10 dk)
             </button>
+            {tgStatus?.linked && (
+              <button
+                onClick={async () => {
+                  await api.linkTelegramManual('');
+                  setTgChatInput('');
+                  await loadAll();
+                  onToast('Telegram bağlantısı kaldırıldı.');
+                }}
+                className="px-3 py-2 rounded-xl text-xs font-semibold cursor-pointer"
+                style={{ background: 'var(--surface-2)', border: '1px solid var(--border)', color: 'var(--danger)' }}
+              >
+                Bağlantıyı Kes
+              </button>
+            )}
           </div>
+          {tgChatInput.startsWith('/start ') && (
+            <div className="text-[11px] font-mono-num p-2.5 rounded-xl" style={{ background: 'rgba(16,185,129,0.12)', border: '1px solid rgba(16,185,129,0.3)' }}>
+              Bota gönder: <strong>{tgChatInput}</strong> (10 dakika geçerli)
+            </div>
+          )}
         </div>
 
         <div className="p-4 rounded-3xl glass-card space-y-3">

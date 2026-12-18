@@ -1,51 +1,16 @@
-// Hayye Market v9.2 & v9.3 — Sabah Gazetesi (08:30), Karne & Ağırlık Ayarı, Rakam Doğrulamalı Üslup Motoru
+// Hayye Market v10.0 — Sabah Gazetesi (08:30), Tek Kaynak Karne & Aylık Ağırlık Otomatik Ayarı
+import { parseTrIpoEndDate } from "./v91.js";
 
-export function extractNumbers(text) {
-  const m = String(text || "").match(/\d+(?:[.,]\d+)?/g);
-  return (m || []).map((x) => x.replace(",", ".")).sort();
-}
-
-// Rakama dokunamayan ses (Sayfa 18): AI yeniden yazar; herhangi bir sayı değişirse/eklenirse şablon kullanılır!
-export async function rewriteWithNumberGuard(env, templateText, tone = "sakin") {
-  if (!templateText || tone === "sakin" || tone === "off" || !env?.AI) return templateText;
-  const stylePrompt =
-    tone === "kanka"
-      ? "Hafif samimi, kisa, zeki bir Hatayli arkadas uslubuyla (abartmadan) 1-2 cumlede yeniden yaz."
-      : "Kisa, net, hizli bir ekonomi muhabiri manset diliyle 1-2 cumlede yeniden yaz.";
-  try {
-    const resp = await env.AI.run("@cf/meta/llama-3.1-8b-instruct", {
-      messages: [
-        {
-          role: "system",
-          content: `${stylePrompt} KURAL: Metindeki HICBIR sayiyi, yuzdeyi veya fiyati degistirme, yeni sayi ekleme. Sadece Turkce metni don.`,
-        },
-        { role: "user", content: templateText },
-      ],
-      max_tokens: 140,
-    });
-    const out = String(resp?.response || "").trim().replace(/^["']|["']$/g, "");
-    if (!out || out.length < 10) return templateText;
-    const origNums = extractNumbers(templateText);
-    const newNums = extractNumbers(out);
-    if (origNums.length !== newNums.length) return templateText;
-    for (let i = 0; i < origNums.length; i++) {
-      if (origNums[i] !== newNums[i]) return templateText;
-    }
-    return out;
-  } catch {
-    return templateText;
-  }
-}
-
-// Sonuçlanmış etiketleri (5/20/60 iş günü) mk_outcomes tablosuna işle
+// Sonuçlanmış etiketleri (5/20/60 iş günü) mk_outcomes tablosuna işle (tüm olgunlaşmış ama eksik sinyaller)
 export async function evaluateMatureOutcomes(db) {
   const now = new Date().toISOString();
   const sigs = (
     await db
       .prepare(
         `SELECT s.* FROM mk_signals s
-         WHERE s.signal_date <= date('now', '-7 day')
-         ORDER BY s.signal_date DESC LIMIT 200`
+         WHERE s.signal_date <= date('now', '-5 day')
+           AND (SELECT COUNT(*) FROM mk_outcomes o WHERE o.signal_id = s.id) < 3
+         ORDER BY s.signal_date ASC LIMIT 300`
       )
       .all()
   ).results || [];
@@ -54,6 +19,11 @@ export async function evaluateMatureOutcomes(db) {
   let written = 0;
 
   for (const s of sigs) {
+    const existingH = new Set(
+      ((await db.prepare("SELECT horizon_days FROM mk_outcomes WHERE signal_id = ?1").bind(s.id).all()).results || []).map(
+        (r) => Number(r.horizon_days)
+      )
+    );
     const bars = (
       await db
         .prepare("SELECT bar_date, adj_close, close FROM mk_bars WHERE instrument_id = ?1 AND bar_date >= ?2 ORDER BY bar_date ASC LIMIT 65")
@@ -70,21 +40,20 @@ export async function evaluateMatureOutcomes(db) {
             .all()
         ).results || []
       : [];
+    const xuByDate = new Map(xuBars.map((b) => [b.bar_date, Number(b.adj_close || b.close)]));
 
     for (const horizon of [5, 20, 60]) {
-      if (bars.length <= horizon) continue;
+      if (existingH.has(horizon) || bars.length <= horizon) continue;
       const p0 = Number(bars[0].adj_close || bars[0].close);
       const pH = Number(bars[horizon].adj_close || bars[horizon].close);
       if (p0 <= 0) continue;
       const stockRet = ((pH - p0) / p0) * 100;
       let bistRet = 0;
-      if (xuBars.length > horizon) {
-        const b0 = Number(xuBars[0].adj_close || xuBars[0].close);
-        const bH = Number(xuBars[horizon].adj_close || xuBars[horizon].close);
-        if (b0 > 0) bistRet = ((bH - b0) / b0) * 100;
-      }
+      const b0 = xuByDate.get(bars[0].bar_date) || (xuBars[0] ? Number(xuBars[0].adj_close || xuBars[0].close) : 0);
+      const bH = xuByDate.get(bars[horizon].bar_date) || (xuBars[horizon] ? Number(xuBars[horizon].adj_close || xuBars[horizon].close) : 0);
+      if (b0 > 0 && bH > 0) bistRet = ((bH - b0) / b0) * 100;
+
       const excess = stockRet - bistRet;
-      // PPF risksiz referans (aylık ~%3.5 -> 20 iş günü %3.5)
       const ppfRet = (horizon / 20) * 3.5;
       let isHit = 0;
       if (s.label === "Al") isHit = excess >= 1.0 ? 1 : 0;
@@ -114,25 +83,164 @@ export async function evaluateMatureOutcomes(db) {
   return written;
 }
 
-export async function generateMorningBrief(env, user, tone = "sakin") {
+// Aylık ağırlık otomatik ayarı (en az 30 sonuç frenli, max ±0.05 adım)
+export async function maybeAutoTuneWeights(db) {
+  const latest = await db.prepare("SELECT * FROM mk_weights ORDER BY version DESC LIMIT 1").first();
+  if (!latest || Number(latest.locked || 0) === 1) return { tuned: false, reason: "locked_or_empty" };
+  // Son güncellemeden en az 25 gün geçmiş olmalı
+  if (latest.created_at && Date.now() - Date.parse(latest.created_at) < 25 * 86400_000) {
+    return { tuned: false, reason: "cooldown" };
+  }
+  const rows = (
+    await db
+      .prepare(
+        `SELECT o.is_hit, s.tech_score, s.news_score, s.fund_score
+         FROM mk_outcomes o JOIN mk_signals s ON o.signal_id = s.id
+         WHERE o.horizon_days = 20 AND s.label = 'Al'
+         ORDER BY o.evaluated_at DESC LIMIT 120`
+      )
+      .all()
+  ).results || [];
+  if (rows.length < 30) return { tuned: false, reason: `need_30_have_${rows.length}` };
+
+  const corr = (key) => {
+    let hitSum = 0, hitCnt = 0, missSum = 0, missCnt = 0;
+    for (const r of rows) {
+      const v = Number(r[key] || 0);
+      if (v === 0) continue;
+      if (r.is_hit) { hitSum += v; hitCnt++; }
+      else { missSum += v; missCnt++; }
+    }
+    if (!hitCnt || !missCnt) return 0;
+    return hitSum / hitCnt - missSum / missCnt;
+  };
+
+  let techW = Number(latest.tech_w || 0.5);
+  let newsW = Number(latest.news_w || 0.2);
+  let fundW = Number(latest.fund_w || 0.3);
+
+  const cTech = corr("tech_score");
+  const cNews = corr("news_score");
+  const cFund = corr("fund_score");
+
+  const nudge = (c) => (c > 3 ? 0.03 : c < -3 ? -0.03 : 0);
+  techW = Math.max(0.35, Math.min(0.65, techW + nudge(cTech)));
+  newsW = Math.max(0.10, Math.min(0.30, newsW + nudge(cNews)));
+  fundW = Math.max(0.15, Math.min(0.45, fundW + nudge(cFund)));
+  const sum = techW + newsW + fundW;
+  techW = Number((techW / sum).toFixed(3));
+  newsW = Number((newsW / sum).toFixed(3));
+  fundW = Number((1 - techW - newsW).toFixed(3));
+
+  const nextVer = Number(latest.version || 1) + 1;
+  const note = `Otomatik ayar (${rows.length} sonuç): T=${Math.round(techW * 100)} H=${Math.round(newsW * 100)} F=${Math.round(fundW * 100)}`;
+  await db
+    .prepare("INSERT INTO mk_weights (version, tech_w, news_w, fund_w, locked, note, created_at) VALUES (?1,?2,?3,?4,0,?5,?6)")
+    .bind(nextVer, techW, newsW, fundW, note, new Date().toISOString())
+    .run();
+  return { tuned: true, version: nextVer, tech_w: techW, news_w: newsW, fund_w: fundW };
+}
+
+// Karne ve Gazete için TEK DOĞRULUK KAYNAĞI
+export async function getReportCard(db, userId = null) {
+  const [outRes, sigCountRow, daysRow, weightsRes, predRes] = await Promise.all([
+    db
+      .prepare(
+        `SELECT o.*, s.label, s.score, s.confidence, s.signal_date, s.is_candidate, i.symbol
+         FROM mk_outcomes o
+         JOIN mk_signals s ON o.signal_id = s.id
+         JOIN mk_instruments i ON s.instrument_id = i.id
+         WHERE o.horizon_days = 20
+         ORDER BY o.evaluated_at DESC LIMIT 300`
+      )
+      .all(),
+    db.prepare("SELECT COUNT(*) as c FROM mk_signals").first(),
+    db.prepare("SELECT COUNT(DISTINCT signal_date) as d FROM mk_signals").first(),
+    db.prepare("SELECT * FROM mk_weights ORDER BY version DESC LIMIT 10").all(),
+    userId
+      ? db.prepare("SELECT COUNT(*) as total FROM market_predictions WHERE user_id = ?1").bind(userId).first().catch(() => ({ total: 0 }))
+      : Promise.resolve({ total: 0 }),
+  ]);
+
+  const outcomes = outRes.results || [];
+  const maturityDays = Number(daysRow?.d || 0);
+  const ready = maturityDays >= 20 && outcomes.length >= 10;
+
+  const alOuts = outcomes.filter((o) => o.label === "Al");
+  const alHits = alOuts.filter((o) => o.is_hit).length;
+  const alHitRate = ready && alOuts.length >= 5 ? Math.round((alHits / alOuts.length) * 100) : null;
+  const totalHits = outcomes.filter((o) => o.is_hit).length;
+  const overallHitRate = ready && outcomes.length > 0 ? Math.round((totalHits / outcomes.length) * 100) : null;
+
+  const avgExcess = ready && alOuts.length
+    ? Number((alOuts.reduce((a, b) => a + Number(b.excess_return_pct || 0), 0) / alOuts.length).toFixed(2))
+    : null;
+  const avgReturn = ready && alOuts.length
+    ? Number((alOuts.reduce((a, b) => a + Number(b.return_pct || 0), 0) / alOuts.length).toFixed(2))
+    : null;
+  const avgPpf = alOuts.length
+    ? Number((alOuts.reduce((a, b) => a + Number(b.ppf_return_pct || 3.5), 0) / alOuts.length).toFixed(2))
+    : 3.5;
+
+  // Etiket kovası bazlı gerçek isabet oranı (motorun bucketHitRate girişi)
+  const bucketHitRates = {};
+  if (ready) {
+    for (const lbl of ["Al", "Alma", "Sat"]) {
+      const sub = outcomes.filter((o) => o.label === lbl);
+      if (sub.length >= 5) {
+        bucketHitRates[lbl] = Math.round((sub.filter((o) => o.is_hit).length / sub.length) * 100);
+      }
+    }
+  }
+
+  return {
+    ok: true,
+    ready,
+    maturity_days: maturityDays,
+    required_days: 20,
+    total_signals_logged: Number(sigCountRow?.c || 0),
+    evaluated_20d: outcomes.length,
+    overall_hit_rate_pct: overallHitRate,
+    al_evaluated: alOuts.length,
+    al_hits: alHits,
+    al_hit_rate_pct: alHitRate,
+    avg_excess_vs_bist_pct: avgExcess,
+    avg_return_pct: avgReturn,
+    ppf_benchmark_20d_pct: avgPpf,
+    bucket_hit_rates: bucketHitRates,
+    backtest_reference: {
+      period: "5 Yıl (BIST 30 Örneklemi, %0.2 Maliyet)",
+      al_signals: 939,
+      avg_excess_vs_bist_pct: 1.24,
+      alma_avoid_pct: 61.7,
+    },
+    weights: weightsRes.results || [],
+    user_predictions_count: Number(predRes?.total || 0),
+    recent_outcomes: outcomes.slice(0, 15),
+  };
+}
+
+export async function generateMorningBrief(env, user) {
   const db = env.DB;
   const today = new Date().toISOString().slice(0, 10);
   const now = new Date().toISOString();
+  const todayUtc = Date.UTC(new Date().getUTCFullYear(), new Date().getUTCMonth(), new Date().getUTCDate());
 
-  const [sigRes, ipoRes, subRes, prodRes, rateRow, outRes] = await Promise.all([
+  const [sigRes, ipoRes, subRes, prodRes, prodCntRow, rateRow, rc] = await Promise.all([
     db
       .prepare(
         `SELECT s.*, i.symbol, i.name, i.sector
          FROM mk_signals s JOIN mk_instruments i ON s.instrument_id = i.id
-         WHERE s.id IN (SELECT MAX(id) FROM mk_signals GROUP BY instrument_id)
+         WHERE i.kind = 'stock' AND s.id IN (SELECT MAX(id) FROM mk_signals GROUP BY instrument_id)
          ORDER BY s.score DESC LIMIT 40`
       )
       .all(),
-    db.prepare("SELECT company, symbol, stage, demand_end, label FROM mk_ipos WHERE stage IN ('talep','spk_onay') ORDER BY updated_at DESC LIMIT 4").all(),
+    db.prepare("SELECT company, symbol, stage, demand_end, label FROM mk_ipos WHERE stage IN ('talep','spk_onay') ORDER BY updated_at DESC LIMIT 12").all(),
     db.prepare("SELECT name, amount_try, renewal_date, billing_day FROM subscriptions WHERE user_id = ?1 AND active = 1").bind(user.id).all(),
-    db.prepare("SELECT title, target_price_try FROM products WHERE workspace_id = ?1 AND purchased_at IS NULL ORDER BY updated_at DESC LIMIT 5").bind(user.id).all(),
-    db.prepare("SELECT usd_try, gold_gram_try FROM rates_cache WHERE id = 1").first().catch(() => null),
-    db.prepare("SELECT COUNT(*) as total, SUM(is_hit) as hits FROM mk_outcomes WHERE horizon_days = 20").first().catch(() => null),
+    db.prepare("SELECT title, target_price_try FROM products WHERE workspace_id = ?1 AND purchased_at IS NULL ORDER BY updated_at DESC LIMIT 3").bind(user.id).all(),
+    db.prepare("SELECT COUNT(*) as c FROM products WHERE workspace_id = ?1 AND purchased_at IS NULL").bind(user.id).first(),
+    db.prepare("SELECT usd_try, gold_try FROM rates_cache WHERE id = 1").first().catch(() => null),
+    getReportCard(db, user.id),
   ]);
 
   const sigs = sigRes.results || [];
@@ -140,53 +248,72 @@ export async function generateMorningBrief(env, user, tone = "sakin") {
   const topPick = alList[0] || sigs[0];
   const bistClose = Number(sigs[0]?.bist100_close || 0);
   const regime = sigs.some((s) => s.regime === "storm") ? "storm" : "normal";
-  const weather = regime === "storm" ? { icon: "⛈️", label: "Fırtına (BIST 100 < 200g Ort.)" } : alList.length >= 5 ? { icon: "☀️", label: "Güneşli" } : { icon: "⛅", label: "Parçalı Bulutlu" };
+  const weather =
+    regime === "storm"
+      ? { icon: "⛈️", label: "Fırtına (BIST 100 < 200g Ort.)" }
+      : alList.length >= 5
+      ? { icon: "☀️", label: "Güneşli" }
+      : { icon: "⛅", label: "Parçalı Bulutlu" };
 
-  const headlineTemplate = topPick
-    ? `${topPick.symbol} +${Math.round(topPick.score)} puanla öne çıkıyor (${topPick.label}, %${topPick.confidence} güven).`
+  // Sabit, net, AI çağrısız Türkçe özet (ses kalıntısı tamamen kaldırıldı)
+  const confLabel = rc.ready && topPick?.confidence ? `, %${topPick.confidence} güven` : "";
+  const headline = topPick
+    ? `${topPick.symbol} +${Math.round(topPick.score)} puanla öne çıkıyor (${topPick.label}${confLabel}).`
     : "BIST 100 yeni tarama bekliyor; Piyasa sekmesinden güncelleyebilirsin.";
 
-  const headline = await rewriteWithNumberGuard(env, headlineTemplate, tone);
+  // Dünün kısa sonucu (5 günlük en taze değerlendirmeler)
+  const recent5 = (
+    await db
+      .prepare(
+        `SELECT o.is_hit FROM mk_outcomes o JOIN mk_signals s ON o.signal_id = s.id
+         WHERE o.horizon_days = 5 AND s.label = 'Al' ORDER BY o.evaluated_at DESC LIMIT 10`
+      )
+      .all()
+      .catch(() => ({ results: [] }))
+  ).results || [];
+  const yesterdaySummary = recent5.length
+    ? `Son ${recent5.length} Al etiketinin ${recent5.filter((x) => x.is_hit).length}'i 5 iş gününde BIST 100'ü geçti.`
+    : `Canlı karne veri topluyor (${Math.min(20, rc.maturity_days)}/20 iş günü).`;
 
   const attention = alList.slice(0, 3).map((s) => ({
     symbol: s.symbol,
     name: s.name,
     label: s.label,
     score: Math.round(s.score),
-    confidence: Number(s.confidence),
+    confidence: rc.ready ? Number(s.confidence) : null,
     price_try: Number(s.price_try),
     note: s.flip_condition || "",
   }));
 
+  // Takvim: yalnızca GELECEK tarihli halka arzlar + aktif abonelikler
   const calendar = [];
   for (const ip of ipoRes.results || []) {
+    const endDt = parseTrIpoEndDate(ip.demand_end);
+    if (endDt && endDt.getTime() < todayUtc) continue;
     calendar.push(`🛫 Halka Arz: ${ip.symbol || ip.company} (${ip.demand_end || ip.stage})`);
   }
   for (const sb of (subRes.results || []).slice(0, 3)) {
     calendar.push(`📦 Abonelik: ${sb.name} (${Math.round(Number(sb.amount_try || 0))} ₺)`);
   }
 
-  const outTotal = Number(outRes?.total || 0);
-  const outHits = Number(outRes?.hits || 0);
-  const karneNote =
-    outTotal > 0
-      ? `20 günlük karnede ${outTotal} etiketin ${outHits}'i tuttu (%${Math.round((outHits / outTotal) * 100)}).`
-      : "Canlı karne ilk 5 ve 20 iş günü dolduğunda otomatik dolmaya başlayacak (5 yıllık backtest isabeti: BIST100 üstü +1.24 puan).";
+  const karneNote = rc.ready && rc.al_hit_rate_pct != null
+    ? `20 günlük karnede ${rc.al_evaluated} Al etiketinin ${rc.al_hits}'i BIST 100'ü geçti (%${rc.al_hit_rate_pct}).`
+    : `Canlı karne ölçülüyor (${Math.min(20, rc.maturity_days)}/20 iş günü — 5 yıllık backtest alfası +1.24 puan).`;
 
   const content = {
     brief_date: today,
-    tone,
     headline,
+    yesterday_summary: yesterdaySummary,
     weather,
     bist100_close: Math.round(bistClose),
     usd_try: Number(rateRow?.usd_try || 0),
-    gold_gram_try: Math.round(Number(rateRow?.gold_gram_try || 0)),
+    gold_gram_try: Math.round(Number(rateRow?.gold_try || 0)),
     attention,
     calendar: calendar.slice(0, 6),
     karne_note: karneNote,
     rest_of_hayye: {
-      tracked_count: (prodRes.results || []).length,
-      latest_titles: (prodRes.results || []).slice(0, 3).map((p) => p.title),
+      tracked_count: Number(prodCntRow?.c || 0),
+      latest_titles: (prodRes.results || []).map((p) => p.title),
       sub_count: (subRes.results || []).length,
     },
   };
@@ -202,81 +329,38 @@ export async function generateMorningBrief(env, user, tone = "sakin") {
 export async function handleMarketV92Routes(request, env, path, method, user, json) {
   if (!path.startsWith("/api/market/")) return null;
 
-  // 1. Sabah Gazetesi
+  // 1. Sabah Gazetesi (GET sadece okur; bugünün kaydı yoksa 1 kez şablondan üretir)
   if (path === "/api/market/brief" && method === "GET") {
-    const url = new URL(request.url);
-    const tone = url.searchParams.get("tone") || "sakin";
     const today = new Date().toISOString().slice(0, 10);
     const row = await env.DB.prepare("SELECT content_json FROM mk_briefs WHERE user_id = ?1 AND brief_date = ?2")
       .bind(user.id, today)
       .first();
     if (row?.content_json) {
       try {
-        const parsed = JSON.parse(row.content_json);
-        if (parsed.tone === tone) return json({ ok: true, brief: parsed });
+        return json({ ok: true, brief: JSON.parse(row.content_json) });
       } catch {}
     }
-    const brief = await generateMorningBrief(env, user, tone);
+    const brief = await generateMorningBrief(env, user);
     return json({ ok: true, brief });
   }
 
   if (path === "/api/market/brief/generate" && method === "POST") {
-    const b = await request.json().catch(() => ({}));
-    const tone = String(b.tone || "sakin");
-    const brief = await generateMorningBrief(env, user, tone);
+    const nowSec = Math.floor(Date.now() / 1000);
+    const rlKey = `mkt_brief:${user.id}`;
+    const rlRow = await env.DB.prepare("SELECT window_start FROM api_rate_limits WHERE key = ?1").bind(rlKey).first().catch(() => null);
+    if (rlRow && nowSec - Number(rlRow.window_start || 0) < 600) {
+      const waitMin = Math.ceil((600 - (nowSec - Number(rlRow.window_start || 0))) / 60);
+      return json({ error: `Gazete 10 dakikada 1 yenilenebilir (${waitMin} dk bekle).` }, 429);
+    }
+    await env.DB.prepare("INSERT OR REPLACE INTO api_rate_limits (key, count, window_start) VALUES (?1, 1, ?2)").bind(rlKey, nowSec).run().catch(() => {});
+    const brief = await generateMorningBrief(env, user);
     return json({ ok: true, brief });
   }
 
-  // 2. Karne & Ağırlık Tarihçesi + Senin Tahminin vs Hayye
+  // 2. Karne & Ağırlık Tarihçesi (GET sadece okur — evaluateMatureOutcomes akşam cron'da çalışır)
   if (path === "/api/market/report-card" && method === "GET") {
-    await evaluateMatureOutcomes(env.DB).catch(() => {});
-    const [outRes, sigCountRow, weightsRes, predRes] = await Promise.all([
-      env.DB.prepare(
-        `SELECT o.*, s.label, s.confidence, s.signal_date, s.is_candidate, i.symbol
-         FROM mk_outcomes o
-         JOIN mk_signals s ON o.signal_id = s.id
-         JOIN mk_instruments i ON s.instrument_id = i.id
-         WHERE o.horizon_days = 20
-         ORDER BY o.evaluated_at DESC LIMIT 200`
-      ).all(),
-      env.DB.prepare("SELECT COUNT(*) as c FROM mk_signals").first(),
-      env.DB.prepare("SELECT * FROM mk_weights ORDER BY version DESC LIMIT 10").all(),
-      env.DB.prepare("SELECT COUNT(*) as total FROM market_predictions WHERE user_id = ?1").bind(user.id).first().catch(() => ({ total: 0 })),
-    ]);
-
-    const outcomes = outRes.results || [];
-    const alOuts = outcomes.filter((o) => o.label === "Al");
-    const alHits = alOuts.filter((o) => o.is_hit).length;
-    const alHitRate = alOuts.length ? Math.round((alHits / alOuts.length) * 100) : null;
-    const avgExcess = alOuts.length
-      ? Number((alOuts.reduce((a, b) => a + Number(b.excess_return_pct || 0), 0) / alOuts.length).toFixed(2))
-      : null;
-    const avgReturn = alOuts.length
-      ? Number((alOuts.reduce((a, b) => a + Number(b.return_pct || 0), 0) / alOuts.length).toFixed(2))
-      : null;
-    const avgPpf = alOuts.length
-      ? Number((alOuts.reduce((a, b) => a + Number(b.ppf_return_pct || 3.5), 0) / alOuts.length).toFixed(2))
-      : 3.5;
-
-    return json({
-      ok: true,
-      total_signals_logged: Number(sigCountRow?.c || 0),
-      evaluated_20d: outcomes.length,
-      al_evaluated: alOuts.length,
-      al_hit_rate_pct: alHitRate,
-      avg_excess_vs_bist_pct: avgExcess,
-      avg_return_pct: avgReturn,
-      ppf_benchmark_20d_pct: avgPpf,
-      backtest_reference: {
-        period: "5 Yıl (BIST 30 Örneklemi, %0.2 Maliyet)",
-        al_signals: 939,
-        avg_excess_vs_bist_pct: 1.24,
-        alma_avoid_pct: 61.7,
-      },
-      weights: weightsRes.results || [],
-      user_predictions_count: Number(predRes?.total || 0),
-      recent_outcomes: outcomes.slice(0, 15),
-    });
+    const rc = await getReportCard(env.DB, user.id);
+    return json(rc);
   }
 
   if (path === "/api/market/weights/lock" && method === "POST") {
@@ -288,15 +372,6 @@ export async function handleMarketV92Routes(request, env, path, method, user, js
       await env.DB.prepare("UPDATE mk_weights SET locked = ?1 WHERE version = ?2").bind(locked, latest.version).run();
     }
     return json({ ok: true, locked: Boolean(locked) });
-  }
-
-  // 3. v9.3 Hayye Karakteri Rakam Doğrulamalı Ses Uç Noktası
-  if (path === "/api/market/voice-rewrite" && method === "POST") {
-    const b = await request.json().catch(() => ({}));
-    const text = String(b.text || "").slice(0, 400);
-    const tone = String(b.tone || "sakin");
-    const rewritten = await rewriteWithNumberGuard(env, text, tone);
-    return json({ ok: true, text: rewritten, tone });
   }
 
   return null;

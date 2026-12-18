@@ -4169,7 +4169,7 @@ export default function App() {
           mood = 'music';
           line = `Sahne’de ${events.length} canlı etkinlik var; radarındaki sanatçılar üstte işaretli.`;
         }
-        return <HayyeMonogram mood={mood} contextLine={line} />;
+        return <HayyeMonogram mood={mood} contextLine={line} onOpenMarket={() => setActiveTab('kasa')} />;
       })()}
 
       <AnimatePresence>
@@ -4179,8 +4179,12 @@ export default function App() {
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: 10, scale: 0.94 }}
             transition={{ type: 'spring', stiffness: 420, damping: 28 }}
-            className="fixed bottom-20 left-1/2 -translate-x-1/2 z-50 px-5 py-2.5 rounded-full text-xs font-semibold shadow-2xl"
-            style={{ background: 'var(--ink)', color: 'var(--bg)' }}
+            className="fixed left-1/2 -translate-x-1/2 z-50 px-5 py-2.5 rounded-full text-xs font-semibold shadow-2xl"
+            style={{
+              background: 'var(--ink)',
+              color: 'var(--bg)',
+              bottom: 'calc(env(safe-area-inset-bottom, 0px) + 76px)',
+            }}
           >
             {toast}
           </motion.div>

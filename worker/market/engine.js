@@ -27,16 +27,23 @@ export function emaSeries(values, period) {
 
 export function computeRsi14(closes) {
   if (!closes || closes.length < 15) return null;
-  let gains = 0;
-  let losses = 0;
-  const start = closes.length - 14;
-  for (let i = start; i < closes.length; i++) {
+  let avgGain = 0;
+  let avgLoss = 0;
+  for (let i = 1; i <= 14; i++) {
     const diff = closes[i] - closes[i - 1];
-    if (diff > 0) gains += diff;
-    else losses += -diff;
+    if (diff > 0) avgGain += diff;
+    else avgLoss += -diff;
   }
-  const avgGain = gains / 14;
-  const avgLoss = losses / 14;
+  avgGain /= 14;
+  avgLoss /= 14;
+  // Wilder's smoothing
+  for (let i = 15; i < closes.length; i++) {
+    const diff = closes[i] - closes[i - 1];
+    const g = diff > 0 ? diff : 0;
+    const l = diff < 0 ? -diff : 0;
+    avgGain = (avgGain * 13 + g) / 14;
+    avgLoss = (avgLoss * 13 + l) / 14;
+  }
   if (avgLoss === 0) return 100;
   const rs = avgGain / avgLoss;
   return 100 - 100 / (1 + rs);
@@ -156,19 +163,38 @@ export function evaluateInstrument({
   }
   if (sma50 && sma50Prev && sma50 < sma50Prev && trend > 0) trend -= 8;
 
-  // 2. GÖRELİ GÜÇ (Pay: 20 -> -20..+20, BIST 100'e göre 3 ve 6 ay)
+  // 2. GÖRELİ GÜÇ (Pay: 20 -> -20..+20, BIST 100'e göre bar_date hizalı 3 ve 6 ay)
   let relStrength = 0;
   let rs3m = 0;
   let rs6m = 0;
-  if (closes.length >= 61 && bistCloses.length >= 61) {
-    const st3 = (priceAdj - closes[closes.length - 61]) / closes[closes.length - 61];
-    const bi3 = (bistNow - bistCloses[bistCloses.length - 61]) / bistCloses[bistCloses.length - 61];
-    rs3m = (st3 - bi3) * 100;
+  const bistByDate = new Map(bistBars.map((b) => [b.bar_date, Number(b.adj_close || b.close)]));
+  const findBistPrice = (dateStr) => {
+    if (bistByDate.has(dateStr)) return bistByDate.get(dateStr);
+    // Tatil günü sapması varsa en yakın önceki BIST barını bul
+    for (let i = bistBars.length - 1; i >= 0; i--) {
+      if (bistBars[i].bar_date <= dateStr) return Number(bistBars[i].adj_close || bistBars[i].close);
+    }
+    return 0;
+  };
+  const lastDate = bars[bars.length - 1].bar_date;
+  const bistAtNow = findBistPrice(lastDate) || bistNow;
+  if (closes.length >= 61 && bistAtNow > 0) {
+    const d3 = bars[bars.length - 61].bar_date;
+    const biPrev3 = findBistPrice(d3);
+    if (biPrev3 > 0) {
+      const st3 = (priceAdj - closes[closes.length - 61]) / closes[closes.length - 61];
+      const bi3 = (bistAtNow - biPrev3) / biPrev3;
+      rs3m = (st3 - bi3) * 100;
+    }
   }
-  if (closes.length >= 121 && bistCloses.length >= 121) {
-    const st6 = (priceAdj - closes[closes.length - 121]) / closes[closes.length - 121];
-    const bi6 = (bistNow - bistCloses[bistCloses.length - 121]) / bistCloses[bistCloses.length - 121];
-    rs6m = (st6 - bi6) * 100;
+  if (closes.length >= 121 && bistAtNow > 0) {
+    const d6 = bars[bars.length - 121].bar_date;
+    const biPrev6 = findBistPrice(d6);
+    if (biPrev6 > 0) {
+      const st6 = (priceAdj - closes[closes.length - 121]) / closes[closes.length - 121];
+      const bi6 = (bistAtNow - biPrev6) / biPrev6;
+      rs6m = (st6 - bi6) * 100;
+    }
   }
   const avgRs = closes.length >= 121 ? rs3m * 0.6 + rs6m * 0.4 : rs3m;
   if (avgRs >= 15) relStrength = 20;

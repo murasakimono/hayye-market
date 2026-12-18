@@ -176,15 +176,19 @@
   const saveBtn = pill.querySelector('#hayye-save-btn');
   pill.querySelector('#hayye-close-btn').onclick = () => pill.remove();
 
+  // İçerik betiği yerel köprüye doğrudan değil background.js üzerinden istek atar (CORS & Origin kilidi uyumlu)
+  const bridgePost = (path, body) =>
+    new Promise((resolve, reject) => {
+      chrome.runtime.sendMessage({ type: 'HAYYE_BRIDGE_POST', path, body }, (res) => {
+        if (chrome.runtime.lastError || !res?.ok) reject(new Error(res?.error || 'bridge_offline'));
+        else resolve(res.data || {});
+      });
+    });
+
   // Auto-check if product is already tracked in Hayye Market
   const prod = extractPageProduct();
   if (prod.title && !isFavOrCart) {
-    fetch(`${BRIDGE}/api/check`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ url: prod.url, title: prod.title, price_try: prod.price_try }),
-    })
-      .then((r) => r.json())
+    bridgePost('/api/check', { url: prod.url, title: prod.title, price_try: prod.price_try })
       .then((d) => {
         if (d.tracked) {
           const dip = Math.round(d.min_all_try || d.best_new_try).toLocaleString('tr-TR');
@@ -203,12 +207,7 @@
     if (!cur.title) return;
     cmpBtn.textContent = 'Arıyor...';
     try {
-      const r = await fetch(`${BRIDGE}/api/compare`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ title: cur.title, current_price_try: cur.price_try }),
-      });
-      const d = await r.json();
+      const d = await bridgePost('/api/compare', { title: cur.title, current_price_try: cur.price_try });
       if (d.cheaper) {
         const diff = cur.price_try > d.cheaper.price_try
           ? `${Math.round(cur.price_try - d.cheaper.price_try).toLocaleString('tr-TR')} ₺ ucuz`
@@ -244,12 +243,7 @@
     try {
       if (isFavOrCart) {
         const items = extractBulkItems();
-        const r = await fetch(`${BRIDGE}/ingest/bulk-products`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ folder_name: 'Giyim & Inditex', items }),
-        });
-        const d = await r.json();
+        const d = await bridgePost('/ingest/bulk-products', { folder_name: 'Giyim & Inditex', items });
         statusEl.style.color = '#10B981';
         statusEl.textContent = `${d.added || 0} ürün aktarıldı`;
         saveBtn.textContent = 'Aktarıldı ✓';

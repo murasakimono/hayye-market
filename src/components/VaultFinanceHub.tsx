@@ -88,8 +88,8 @@ export const VaultFinanceHub: React.FC<Props> = ({ onToast }) => {
 
   return (
     <div className="space-y-6">
-      {/* Sub-navigation */}
-      <div className="flex flex-wrap items-center gap-2">
+      {/* Sub-navigation (mobilde tek satır yatay kaydırılabilir) */}
+      <div className="flex flex-nowrap sm:flex-wrap items-center gap-2 overflow-x-auto no-scrollbar pb-0.5">
         {[
           { id: 'market', label: '🧭 Piyasa (BIST & Pusula)', icon: TrendingUp },
           { id: 'finance', label: '💰 Altın, Döviz & Portföy', icon: Coins },
@@ -102,7 +102,7 @@ export const VaultFinanceHub: React.FC<Props> = ({ onToast }) => {
             key={t.id}
             type="button"
             onClick={() => setSub(t.id as any)}
-            className="px-4 py-2 rounded-full text-xs font-semibold cursor-pointer transition"
+            className="shrink-0 whitespace-nowrap px-4 py-2 rounded-full text-xs font-semibold cursor-pointer transition"
             style={{
               background: sub === t.id ? 'var(--ink)' : 'var(--surface-2)',
               color: sub === t.id ? 'var(--bg)' : 'var(--muted)',

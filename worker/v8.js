@@ -1,5 +1,6 @@
 // Hayye Market v8.0-b / v8.0-c / v8.0-d — Akıllı Kupon Cüzdanı, Para Nehri,
 // Telegram Bot Webhook, iPhone Web Push, Doğal Dille Kurallar ve Sepet Otopilotu.
+import { parseTrIpoEndDate } from "./market/v91.js";
 
 const STORE_SHIPPING_FREE_TRY = {
   "trendyol.com": 250,
@@ -96,8 +97,13 @@ export function parseTurkishRule(promptText) {
 }
 
 export async function handlePublicV8Routes(request, env, path, method, json) {
-  // Telegram Bot Webhook (public endpoint verified by optional secret header or token presence)
+  // Telegram Bot Webhook — zorunlu X-Telegram-Bot-Api-Secret-Token doğrulaması
   if (path === "/api/telegram/webhook" && method === "POST") {
+    const expectedSecret = String(env.TELEGRAM_WEBHOOK_SECRET || "").trim();
+    const givenSecret = String(request.headers.get("X-Telegram-Bot-Api-Secret-Token") || "").trim();
+    if (!expectedSecret || givenSecret !== expectedSecret) {
+      return json({ ok: false, error: "unauthorized_webhook" }, 401);
+    }
     const token = String(env.TELEGRAM_BOT_TOKEN || "").trim();
     if (!token) return json({ ok: false, error: "bot_not_configured" }, 200);
     try {
@@ -118,12 +124,28 @@ export async function handlePublicV8Routes(request, env, path, method, json) {
         const parts = data.split(":");
         if (parts[0] === "vote" && parts[1] && parts[2]) {
           const pid = Number(parts[1]);
-          const vote = parts[2];
+          const vote = ["buy", "wait", "pass"].includes(parts[2]) ? parts[2] : "";
+          const chatId = String(cq.message?.chat?.id || "");
           const link = await env.DB.prepare("SELECT user_id FROM telegram_bot_links WHERE chat_id = ?1")
-            .bind(String(cq.message?.chat?.id || ""))
+            .bind(chatId)
             .first();
-          const col = link?.user_id === 1 ? "vote_metehan" : "vote_ilayda";
-          await env.DB.prepare(`UPDATE products SET ${col} = ?1 WHERE id = ?2`).bind(vote, pid).run();
+          if (link?.user_id && vote) {
+            const uRow = await env.DB.prepare("SELECT id, role, partner_workspace_id FROM users WHERE id = ?1")
+              .bind(Number(link.user_id))
+              .first();
+            const pRow = await env.DB.prepare("SELECT workspace_id FROM products WHERE id = ?1").bind(pid).first();
+            const allowedWs = [Number(uRow?.id || 0)];
+            if (uRow?.role === "admin") {
+              const partners = (await env.DB.prepare("SELECT id FROM users WHERE partner_workspace_id = ?1").bind(uRow.id).all()).results || [];
+              for (const pr of partners) allowedWs.push(Number(pr.id));
+            } else if (uRow?.partner_workspace_id) {
+              allowedWs.push(Number(uRow.partner_workspace_id));
+            }
+            if (pRow && allowedWs.includes(Number(pRow.workspace_id || 0))) {
+              const col = uRow?.role === "partner" ? "vote_ilayda" : "vote_metehan";
+              await env.DB.prepare(`UPDATE products SET ${col} = ?1 WHERE id = ?2`).bind(vote, pid).run();
+            }
+          }
           await fetch(`https://api.telegram.org/bot${token}/answerCallbackQuery`, {
             method: "POST",
             headers: { "Content-Type": "application/json" },
@@ -143,12 +165,25 @@ export async function handlePublicV8Routes(request, env, path, method, json) {
       const now = new Date().toISOString();
 
       if (text.startsWith("/start")) {
-        const arg = text.split(/\s+/)[1] || "";
-        let uid = 1;
-        if (arg) {
-          const uRow = await env.DB.prepare("SELECT id FROM users WHERE username = ?1").bind(arg.toLowerCase()).first();
-          if (uRow) uid = Number(uRow.id);
+        const code = String(text.split(/\s+/)[1] || "").trim().toUpperCase();
+        if (!code) {
+          await sendTg(
+            chatId,
+            "🔐 <b>Hesabını bağlamak için</b> Hayye Market → Kasa → Otopilot & Push sekmesinden <b>Tek Kullanımlık Bağlama Kodu</b> üretip <code>/start KOD</code> şeklinde gönder."
+          );
+          return json({ ok: true });
         }
+        const codeRow = await env.DB.prepare(
+          "SELECT code, user_id, expires_at FROM telegram_link_codes WHERE code = ?1"
+        )
+          .bind(code)
+          .first();
+        if (!codeRow || String(codeRow.expires_at) < now) {
+          await sendTg(chatId, "⚠️ Kod geçersiz veya 10 dakikalık süresi dolmuş. Siteden yeni bağlama kodu üret.");
+          return json({ ok: true });
+        }
+        const uid = Number(codeRow.user_id);
+        await env.DB.prepare("DELETE FROM telegram_link_codes WHERE code = ?1").bind(code).run();
         await env.DB.prepare(
           "INSERT OR REPLACE INTO telegram_bot_links (chat_id, user_id, username, created_at) VALUES (?1,?2,?3,?4)"
         )
@@ -156,7 +191,7 @@ export async function handlePublicV8Routes(request, env, path, method, json) {
           .run();
         await sendTg(
           chatId,
-          "✅ <b>Hayye Market Botu bağlandı!</b>\n\nHerhangi bir ürün linkini buraya yapıştır, otomatik takibe alayım ve Al / Bekle / Pas butonlarını göndereyim.\n<i>(iPhone Kestirmeler de aynen aktif kalmaya devam eder.)</i>"
+          "✅ <b>Hayye Market Botu güvenle bağlandı!</b>\n\nHerhangi bir ürün linkini buraya yapıştır, otomatik takibe alayım ve Al / Bekle / Pas butonlarını göndereyim.\n<i>(iPhone Kestirmeler de aynen aktif kalmaya devam eder.)</i>"
         );
         return json({ ok: true });
       }
@@ -165,14 +200,18 @@ export async function handlePublicV8Routes(request, env, path, method, json) {
       if (urlM) {
         const url = urlM[0];
         const link = await env.DB.prepare("SELECT user_id FROM telegram_bot_links WHERE chat_id = ?1").bind(chatId).first();
-        const uid = Number(link?.user_id || 1);
+        if (!link?.user_id) {
+          await sendTg(chatId, "🔐 Önce siteden tek kullanımlık kod alıp <code>/start KOD</code> ile hesabını bağla.");
+          return json({ ok: true });
+        }
+        const uid = Number(link.user_id);
         const fRow = await env.DB.prepare("SELECT id FROM folders WHERE workspace_id = ?1 ORDER BY id ASC LIMIT 1").bind(uid).first();
         const fid = Number(fRow?.id || 1);
         let host = "Mağaza";
         try { host = new URL(url).hostname.replace(/^www\./, ""); } catch {}
         const ins = await env.DB.prepare(
-          `INSERT INTO products (workspace_id, folder_id, title, primary_url, image_url, added_by, last_scrape_status, updated_at, created_at)
-           VALUES (?1,?2,?3,?4,'','telegram_bot','waiting_pc',?5,?5)`
+          `INSERT INTO products (workspace_id, folder_id, title, primary_url, image_url, added_by, last_scrape_status, updated_at)
+           VALUES (?1,?2,?3,?4,'','telegram_bot','waiting_pc',?5)`
         )
           .bind(uid, fid, `${host} Ürünü (Telegram)`, url, now)
           .run();
@@ -181,7 +220,7 @@ export async function handlePublicV8Routes(request, env, path, method, json) {
           await env.DB.prepare(
             "INSERT INTO scrape_jobs (kind, target, payload_json, status, created_at, updated_at) VALUES ('refresh_product','pc',?1,'pending',?2,?2)"
           )
-            .bind(JSON.stringify({ product_id: pid, url }), now)
+            .bind(JSON.stringify({ product_id: pid, workspace_id: uid, url }), now)
             .run();
         }
         await sendTg(
@@ -342,13 +381,17 @@ export async function handleV8Routes(request, env, path, method, user, json) {
     }
 
     for (const ipo of ipoRes.results || []) {
+      const endDt = parseTrIpoEndDate(ipo.demand_end);
+      if (endDt && endDt.getTime() < todayUtc) continue;
+      const dLeft = endDt ? Math.max(0, Math.round((endDt.getTime() - todayUtc) / 86400_000)) : ipo.stage === "talep" ? 2 : 7;
+      if (dLeft > 60) continue;
       timeline.push({
         id: `ipo-${ipo.id}`,
         kind: "ipo",
         title: `🛫 Halka Arz: ${ipo.symbol || ipo.company}`,
         amount_try: Math.round(Number(ipo.price_try || 0)),
-        date_iso: ipo.demand_end || new Date(todayUtc).toISOString().slice(0, 10),
-        days_left: ipo.stage === "talep" ? 2 : 7,
+        date_iso: endDt ? endDt.toISOString().slice(0, 10) : ipo.demand_end || new Date(todayUtc).toISOString().slice(0, 10),
+        days_left: dLeft,
         badge: ipo.stage === "talep" ? "Talep Toplama" : "SPK Onaylı",
       });
     }
@@ -378,6 +421,22 @@ export async function handleV8Routes(request, env, path, method, user, json) {
     });
   }
 
+  // 3b. Tek Kullanımlık Telegram Bağlama Kodu (10 dk geçerli)
+  if (path === "/api/telegram/link-code" && method === "POST") {
+    const alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+    const bytes = new Uint8Array(8);
+    crypto.getRandomValues(bytes);
+    const code = Array.from(bytes, (b) => alphabet[b % alphabet.length]).join("");
+    const expiresAt = new Date(Date.now() + 10 * 60 * 1000).toISOString();
+    await env.DB.prepare("DELETE FROM telegram_link_codes WHERE user_id = ?1 OR expires_at < ?2").bind(user.id, now).run();
+    await env.DB.prepare(
+      "INSERT INTO telegram_link_codes (code, user_id, expires_at, created_at) VALUES (?1,?2,?3,?4)"
+    )
+      .bind(code, user.id, expiresAt, now)
+      .run();
+    return json({ ok: true, code, expires_at: expiresAt, command: `/start ${code}` });
+  }
+
   if (path === "/api/telegram/link-manual" && method === "POST") {
     const b = await request.json();
     const chatId = String(b.chat_id || "").trim();
@@ -385,12 +444,11 @@ export async function handleV8Routes(request, env, path, method, user, json) {
       await env.DB.prepare("DELETE FROM telegram_bot_links WHERE user_id = ?1").bind(user.id).run();
       return json({ ok: true, linked: false });
     }
-    await env.DB.prepare(
-      "INSERT OR REPLACE INTO telegram_bot_links (chat_id, user_id, username, created_at) VALUES (?1,?2,?3,?4)"
-    )
-      .bind(chatId, user.id, user.username, now)
-      .run();
-    return json({ ok: true, linked: true, chat_id: chatId });
+    // Güvenlik (G4): Rastgele chat_id sahiplenme kapalı; tek kullanımlık /start KOD zorunlu
+    return json(
+      { error: "Güvenlik gereği manuel Chat ID bağlama kapatıldı. Lütfen 'Bağlama Kodu Üret' ile /start KOD kullan." },
+      400
+    );
   }
 
   // 4. v8.0-c — iPhone / PWA Yerel Web Push Abonelik Yönetimi

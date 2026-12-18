@@ -23,17 +23,15 @@ export const GuideModal: React.FC<Props> = ({ open, onClose, role = 'user' }) =>
   });
 
   useEffect(() => {
-    if (open) {
-      api
-        .getMyNtfy()
-        .then((r) => setNtfyTopic(r.topic || ''))
-        .catch(() => {});
-      api
-        .getNtfyPrefs()
-        .then(setNtfyPrefs)
-        .catch(() => {});
-    }
-  }, [open]);
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKey);
+    api.getMyNtfy().then((r) => setNtfyTopic(r.topic || '')).catch(() => {});
+    api.getNtfyPrefs().then(setNtfyPrefs).catch(() => {});
+    return () => window.removeEventListener('keydown', onKey);
+  }, [open, onClose]);
 
   if (!open) return null;
 
@@ -54,12 +52,12 @@ export const GuideModal: React.FC<Props> = ({ open, onClose, role = 'user' }) =>
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="w-full sm:max-w-lg max-h-[88vh] overflow-y-auto rounded-t-3xl sm:rounded-3xl p-5 sm:p-6 space-y-4 safe-bottom"
+        className="w-full sm:max-w-lg max-h-[88dvh] overflow-y-auto rounded-t-3xl sm:rounded-3xl p-5 sm:p-6 space-y-4 safe-bottom"
         style={{ background: 'var(--surface-solid)', border: '1px solid var(--border)', color: 'var(--ink)' }}
       >
         <div className="flex items-center justify-between gap-3">
           <div className="flex items-center gap-2.5">
-            <img src="/hayye-icon.png" alt="" className="w-9 h-9 rounded-xl" />
+            <img src="/icon-192.png" alt="" className="w-9 h-9 rounded-xl" />
             <div>
               <h2 className="font-editorial text-2xl leading-none">Hayye Market’e Hoş Geldin</h2>
               <p className="text-[11px] mt-0.5" style={{ color: 'var(--muted)' }}>

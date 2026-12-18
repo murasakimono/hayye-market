@@ -616,13 +616,17 @@ fn get_tunnel_status() -> TunnelStatus {
 
 #[tauri::command]
 fn open_external(url: String) -> Result<(), String> {
-    if !url.starts_with("http://") && !url.starts_with("https://") {
-        return Err("Geçersiz URL".to_string());
+    let parsed = reqwest::Url::parse(url.trim()).map_err(|_| "Geçersiz URL".to_string())?;
+    let scheme = parsed.scheme();
+    if scheme != "http" && scheme != "https" {
+        return Err("Yalnızca http/https bağlantıları açılabilir".to_string());
     }
+    let safe_url = parsed.as_str();
     #[cfg(target_os = "windows")]
     {
-        std::process::Command::new("cmd")
-            .args(["/C", "start", "", &url])
+        // cmd /C start kullanılmaz (komut enjeksiyonu ve & kesilmesi önlenir)
+        std::process::Command::new("explorer")
+            .arg(safe_url)
             .spawn()
             .map_err(|e| e.to_string())?;
     }

@@ -45,6 +45,33 @@ function parsePriceFromText(txt) {
   return Number.isFinite(v) && v >= 10 && v <= 5000000 ? v : 0;
 }
 
+function cleanTelegramTitle(rawText) {
+  const s = String(rawText || "")
+    .replace(/[\uD800-\uDFFF]/g, "")
+    .replace(/https?:\/\/[^\s]+/gi, " ")
+    .trim();
+  // İlk anlamlı satırı veya "Fiyat:" / "Link:" öncesini al
+  const firstLine = s
+    .split(/\n|Fiyat\s*:|Link\s*:|Satın Al|İndirim Kodu\s*:/i)[0]
+    .replace(/[\p{Emoji_Presentation}\p{Extended_Pictographic}]/gu, "")
+    .replace(/\s+/g, " ")
+    .trim();
+  return (firstLine.length >= 6 ? firstLine : s.replace(/\s+/g, " ").trim()).slice(0, 120);
+}
+
+function parseOldAndNewPrice(txt) {
+  const s = String(txt || "");
+  const m = s.match(/([0-9]{1,3}(?:\.[0-9]{3})+|[0-9]{2,6})\s*(?:₺|TL)\s*yerine\s*([0-9]{1,3}(?:\.[0-9]{3})+|[0-9]{2,6})\s*(?:₺|TL)/i);
+  if (m) {
+    const oldP = Number(m[1].replace(/\./g, ""));
+    const newP = Number(m[2].replace(/\./g, ""));
+    if (oldP > newP && newP >= 10) {
+      return { oldPrice: oldP, newPrice: newP, dropPct: Math.round(((oldP - newP) / oldP) * 100) };
+    }
+  }
+  return { oldPrice: 0, newPrice: parsePriceFromText(s), dropPct: 0 };
+}
+
 export async function refreshTelegramChannels(db) {
   await db
     .prepare("INSERT OR IGNORE INTO telegram_channels (username, label, active) VALUES ('enesozen', 'Enes Özen Gerçek İndirimler', 1)")
@@ -82,8 +109,10 @@ export async function refreshTelegramChannels(db) {
         const dealUrl = links[0] || `https://t.me/${postId}`;
         const imgM = blk.match(/background-image:url\('(https?:\/\/[^']+)'\)/i);
         const timeM = blk.match(/datetime="([^"]+)"/);
-        const priceTry = parsePriceFromText(cleanText);
-        const title = cleanText.slice(0, 140);
+        const rawTextForLines = rawHtml.replace(/<br\s*\/?>/gi, "\n").replace(/<[^>]+>/g, " ");
+        const { newPrice } = parseOldAndNewPrice(cleanText);
+        const priceTry = newPrice;
+        const title = cleanTelegramTitle(rawTextForLines);
 
         await db
           .prepare(`INSERT OR REPLACE INTO telegram_deals (id, channel, channel_label, title, price_try, image_url, url, posted_at)
@@ -183,7 +212,7 @@ async function fetchDonanimHaberDeals() {
   }
 }
 
-export async function sendMonthlyWinnerReport(db, sendAlertsFn, monthKeyOverride = null) {
+export async function sendMonthlyWinnerReport(db, sendAlertsFn, monthKeyOverride = null, env = null) {
   const month = monthKeyOverride || prevMonthKey();
   const top = (await db
     .prepare(`SELECT user_id, display_name, MAX(score) as best_score
@@ -200,21 +229,28 @@ export async function sendMonthlyWinnerReport(db, sendAlertsFn, monthKeyOverride
   const body = `Ay: ${month}\n\nLiderlik Tablosu:\n${summaryLines}\n\nKazanan: ${top[0] ? `${top[0].display_name} (${top[0].best_score} puan) — 100 TL ödül!` : "Yok"}`;
 
   let mailStatus = "fallback_alert";
-  // MailChannels / Cloudflare Email send attempt (info@murasakimono.com)
-  try {
-    const r = await fetch("https://api.mailchannels.net/tx/v1/send", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        personalizations: [{ to: [{ email: "info@murasakimono.com", name: "Metehan" }] }],
-        from: { email: "odul@hayyemarket.com", name: "Hayye Market Ödül Sistemi" },
-        subject,
-        content: [{ type: "text/plain", value: body }],
-      }),
-    });
-    mailStatus = r.ok ? "mail_sent" : `mail_http_${r.status}`;
-  } catch {
-    mailStatus = "mail_err";
+  const resendKey = String(env?.RESEND_API_KEY || "").trim();
+  if (resendKey) {
+    try {
+      const r = await fetch("https://api.resend.com/emails", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${resendKey}`,
+        },
+        body: JSON.stringify({
+          from: "Hayye Market Ödül <odul@hayyemarket.com>",
+          to: ["info@murasakimono.com"],
+          subject,
+          text: body,
+        }),
+      });
+      mailStatus = r.ok ? "resend_sent" : `resend_http_${r.status}`;
+    } catch {
+      mailStatus = "resend_err";
+    }
+  } else {
+    mailStatus = "resend_key_missing_alert_used";
   }
 
   // Ayrıca Metehan'ın bildirim hattına (ntfy/Telegram/Discord) da garanti yedek düşür!
@@ -265,6 +301,17 @@ export async function handlePublicExtras(request, env, path, method, json) {
     const b = await request.json();
     const pid = Number(b.product_id || 0);
     if (!pid) return json({ error: "Ürün seçilmedi" }, 400);
+    // Güvenlik (G4): Ürün gerçekten bu paylaşılan listeye mi ait?
+    const pCheck = listRow.folder_id
+      ? await env.DB
+          .prepare("SELECT id FROM products WHERE id = ?1 AND workspace_id = ?2 AND folder_id = ?3 AND is_secret_gift = 0")
+          .bind(pid, listRow.workspace_id, listRow.folder_id)
+          .first()
+      : await env.DB
+          .prepare("SELECT id FROM products WHERE id = ?1 AND workspace_id = ?2 AND is_secret_gift = 0")
+          .bind(pid, listRow.workspace_id)
+          .first();
+    if (!pCheck) return json({ error: "Bu ürün bu listeye ait değil." }, 403);
     await env.DB
       .prepare("INSERT OR REPLACE INTO shared_list_claims (list_code, product_id, claimer_name, claimed_at) VALUES (?1, ?2, ?3, ?4)")
       .bind(code, pid, String(b.claimer_name || "Bir Arkadaş").slice(0, 40), new Date().toISOString())
@@ -276,10 +323,20 @@ export async function handlePublicExtras(request, env, path, method, json) {
 
 // Authenticated extras routes
 export async function handleAuthedExtras(request, env, path, method, activeUser, json, sendAlertsFn) {
-  // 1. Product wish tag & personal note
+  // 1. Product wish tag & personal note (sahiplik kontrolüyle)
   const wishM = path.match(/^\/api\/products\/(\d+)\/wish$/);
   if (method === "POST" && wishM) {
     const pid = Number(wishM[1]);
+    const pRow = await env.DB.prepare("SELECT workspace_id FROM products WHERE id = ?1").bind(pid).first();
+    if (!pRow) return json({ error: "Ürün bulunamadı." }, 404);
+    const allowedWs = [Number(activeUser.id)];
+    if (activeUser.role === "admin") {
+      const partners = (await env.DB.prepare("SELECT id FROM users WHERE partner_workspace_id = ?1").bind(activeUser.id).all()).results || [];
+      for (const pr of partners) allowedWs.push(Number(pr.id));
+    }
+    if (!allowedWs.includes(Number(pRow.workspace_id || 0))) {
+      return json({ error: "Bu ürünü düzenleme yetkin yok." }, 403);
+    }
     const b = await request.json();
     await env.DB
       .prepare("UPDATE products SET wish_tag = ?1, personal_note = ?2 WHERE id = ?3")
@@ -295,10 +352,15 @@ export async function handleAuthedExtras(request, env, path, method, activeUser,
   }
   if (method === "POST" && path === "/api/lists") {
     const b = await request.json();
-    const code = `${activeUser.username.slice(0, 8)}-${Math.random().toString(36).slice(2, 6)}`.toLowerCase();
+    const folderId = b.folder_id ? Number(b.folder_id) : null;
+    if (folderId) {
+      const fCheck = await env.DB.prepare("SELECT id FROM folders WHERE id = ?1 AND workspace_id = ?2").bind(folderId, activeUser.id).first();
+      if (!fCheck) return json({ error: "Bu klasör sana ait değil." }, 403);
+    }
+    const code = crypto.randomUUID().replace(/-/g, "").slice(0, 16);
     await env.DB
       .prepare("INSERT INTO shared_lists (code, workspace_id, owner_name, title, folder_id, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6)")
-      .bind(code, activeUser.id, activeUser.display_name, String(b.title || `${activeUser.display_name} İstek Listesi`).slice(0, 60), b.folder_id ? Number(b.folder_id) : null, new Date().toISOString())
+      .bind(code, activeUser.id, activeUser.display_name, String(b.title || `${activeUser.display_name} İstek Listesi`).slice(0, 60), folderId, new Date().toISOString())
       .run();
     return json({ code, url: `https://hayyemarket.com/liste/${code}` });
   }

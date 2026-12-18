@@ -17,6 +17,7 @@ import { api } from '../api';
 import { fmtTry } from '../types';
 import { IpoRunwayPanel, FundsPanel, MarketNewsPanel } from './MarketV91Panels';
 import { MorningPaperPanel, ReportCardPanel } from './MarketV92Panels';
+import { PusulaChart } from './PusulaChart';
 
 interface Props {
   onToast: (msg: string) => void;
@@ -198,35 +199,62 @@ export const MarketHub: React.FC<Props> = ({ onToast }) => {
                   </div>
                   <div className="font-mono-num text-xl font-bold mt-1">{fmtTry(ev.price_try)}</div>
                   <div className="text-[11px]" style={{ color: 'var(--muted)' }}>
-                    %{ev.confidence} güven {ev.regime === 'storm' ? '• ⛈️ Fırtına Freni (+45)' : ''}
+                    {ev.confidence_ready && ev.confidence != null
+                      ? `%${ev.confidence} güven`
+                      : `Ölçülüyor (${Math.min(20, ev.maturity_days || 0)}/20 gün)`}
+                    {ev.regime === 'storm' ? ' • ⛈️ Fırtına Freni (+45)' : ''}
                   </div>
                 </div>
               </div>
 
-              {/* Fiziksel Terazi SVG */}
-              <div className="py-2 flex flex-col items-center">
-                <svg viewBox="0 0 360 95" className="w-full max-w-[420px] h-auto overflow-visible">
-                  <text x="26" y="20" fill="#FDA4AF" fontSize="11" fontWeight="700">SAT (-35)</text>
-                  <text x="290" y="20" fill="#34D399" fontSize="11" fontWeight="700">AL (+35)</text>
-                  {/* Merkez direk */}
-                  <line x1="180" y1="36" x2="180" y2="86" stroke="rgba(255,255,255,0.22)" strokeWidth="3" />
-                  <polygon points="164,88 196,88 180,76" fill="rgba(255,255,255,0.22)" />
-                  {/* Eğilen kol */}
-                  <g transform={`rotate(${tiltDeg} 180 38)`}>
-                    <line x1="40" y1="38" x2="320" y2="38" stroke={lc.ring} strokeWidth="4" strokeLinecap="round" />
-                    <circle cx="180" cy="38" r="6" fill={lc.ring} />
-                    {/* Teknik ağırlık */}
-                    <circle cx={180 + (ev.tech_score / 100) * 120} cy="56" r="14" fill="rgba(16,185,129,0.28)" stroke="#10B981" strokeWidth="2" />
-                    <text x={180 + (ev.tech_score / 100) * 120} y="59" textAnchor="middle" fill="#E2E8F0" fontSize="9" fontWeight="700">
-                      T:{ev.tech_score}
-                    </text>
-                    {/* Haber ağırlık */}
-                    <circle cx={180 + (ev.news_score / 100) * 120} cy="22" r="10" fill="rgba(56,189,248,0.25)" stroke="#38BDF8" strokeWidth="1.5" />
-                    <text x={180 + (ev.news_score / 100) * 120} y="25" textAnchor="middle" fill="#BAE6FD" fontSize="8">
-                      H:{ev.news_score}
-                    </text>
-                  </g>
-                </svg>
+              {/* Fiziksel Terazi SVG — Dinamik Eşik + Çakışmasız Etiketler */}
+              <div className="py-2 flex flex-col items-center gap-2">
+                {(() => {
+                  const buyTh = ev.buy_threshold ?? (ev.regime === 'storm' ? 45 : 35);
+                  const sellTh = ev.sell_threshold ?? -35;
+                  return (
+                    <>
+                      <svg viewBox="0 0 360 116" className="w-full max-w-[420px] h-auto overflow-visible">
+                        {/* Merkez direk */}
+                        <line x1="180" y1="30" x2="180" y2="82" stroke="rgba(255,255,255,0.22)" strokeWidth="3" />
+                        <polygon points="164,84 196,84 180,72" fill="rgba(255,255,255,0.22)" />
+                        {/* Eğilen kol */}
+                        <g transform={`rotate(${tiltDeg} 180 34)`}>
+                          <line x1="40" y1="34" x2="320" y2="34" stroke={lc.ring} strokeWidth="4" strokeLinecap="round" />
+                          <circle cx="180" cy="34" r="6" fill={lc.ring} />
+                          {/* Teknik ağırlık */}
+                          <circle cx={180 + (ev.tech_score / 100) * 120} cy="52" r="14" fill="rgba(16,185,129,0.28)" stroke="#10B981" strokeWidth="2" />
+                          <text x={180 + (ev.tech_score / 100) * 120} y="55" textAnchor="middle" fill="#E2E8F0" fontSize="9" fontWeight="700">
+                            T:{ev.tech_score}
+                          </text>
+                          {/* Haber ağırlık — sadece haber varsa küre çiz */}
+                          {ev.has_news && (
+                            <>
+                              <circle cx={180 + (ev.news_score / 100) * 120} cy="16" r="10" fill="rgba(56,189,248,0.25)" stroke="#38BDF8" strokeWidth="1.5" />
+                              <text x={180 + (ev.news_score / 100) * 120} y="19" textAnchor="middle" fill="#BAE6FD" fontSize="8">
+                                H:{ev.news_score}
+                              </text>
+                            </>
+                          )}
+                        </g>
+                        {/* Kirişin 16px altında çakışmasız eşik yazıları */}
+                        <text x="36" y="106" fill="#FDA4AF" fontSize="11" fontWeight="700">
+                          SAT ({sellTh})
+                        </text>
+                        <text x="324" y="106" textAnchor="end" fill="#34D399" fontSize="11" fontWeight="700">
+                          AL (+{buyTh})
+                        </text>
+                      </svg>
+                      <div className="flex flex-wrap items-center justify-center gap-2 text-[11px]" style={{ color: 'var(--muted)' }}>
+                        <span>Teknik: <strong style={{ color: 'var(--ink)' }}>{ev.tech_score}</strong></span>
+                        <span>•</span>
+                        <span>{ev.has_news ? `Haber: ${ev.news_score}` : 'Haber yok (ağırlık dağıtıldı)'}</span>
+                        <span>•</span>
+                        <span>{ev.has_fundamentals ? `Temel: ${ev.fund_score}` : 'Temel: veri yok'}</span>
+                      </div>
+                    </>
+                  );
+                })()}
               </div>
 
               {/* 3 Cümlelik Gerekçe + Ne Olursa Döner? */}
@@ -393,8 +421,8 @@ export const MarketHub: React.FC<Props> = ({ onToast }) => {
 
   return (
     <div className="space-y-5">
-      {/* Piyasa Alt Ekran Seçici (Pusula | Pist | Fonlar | Haber) */}
-      <div className="flex flex-wrap items-center gap-1.5">
+      {/* Piyasa Alt Ekran Seçici (mobilde tek satır yatay kaydırılabilir) */}
+      <div className="flex flex-nowrap sm:flex-wrap items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
         {[
           { id: 'pusula', label: '🧭 Pusula & Adaylar' },
           { id: 'gazete', label: '🗞️ Sabah Gazetesi' },
@@ -406,7 +434,7 @@ export const MarketHub: React.FC<Props> = ({ onToast }) => {
           <button
             key={t.id}
             onClick={() => setView(t.id as any)}
-            className="px-3.5 py-1.5 rounded-full text-xs font-semibold cursor-pointer transition"
+            className="shrink-0 whitespace-nowrap px-3.5 py-1.5 rounded-full text-xs font-semibold cursor-pointer transition"
             style={{
               background: view === t.id ? 'var(--accent)' : 'var(--surface-2)',
               color: view === t.id ? 'var(--accent-ink)' : 'var(--ink)',
@@ -529,92 +557,34 @@ export const MarketHub: React.FC<Props> = ({ onToast }) => {
         </div>
       )}
 
-      {/* 1. PUSULA KOORDİNAT ALANI (Yatay: Teknik Puan, Dikey: Toplam / Momentum Güveni) */}
-      <div className="p-4 sm:p-5 rounded-3xl glass-card space-y-3">
-        <div className="flex items-center justify-between text-xs">
-          <span className="font-semibold">🧭 Pusula Koordinat Alanı (Küreye tıkla → Dosya &amp; Terazi açılır)</span>
-          <span className="text-[11px]" style={{ color: 'var(--muted)' }}>
-            🟢 Al • ⚪ Alma • 🔴 Sat • Halka = Aday
-          </span>
+      {/* 1. PUSULA KOORDİNAT ALANI (Telefon-Öncelikli, ResizeObserver, Grafik | Liste, Bottom Sheet) */}
+      {loading ? (
+        <div className="p-8 rounded-3xl glass-card text-center text-xs" style={{ color: 'var(--muted)' }}>
+          Pusula yükleniyor...
         </div>
-
-        {loading ? (
-          <div className="py-16 text-center text-xs" style={{ color: 'var(--muted)' }}>Pusula yükleniyor...</div>
-        ) : data?.scored_count === 0 ? (
-          <div className="py-14 text-center space-y-3">
-            <div className="text-xs" style={{ color: 'var(--muted)' }}>
-              Henüz BIST mum verileri çekilmedi. İlk taramayı başlatmak için tek tıkla:
-            </div>
-            <button
-              onClick={handleRefresh}
-              disabled={refreshing}
-              className="px-5 py-2.5 rounded-full text-xs font-bold cursor-pointer"
-              style={{ background: 'var(--accent)', color: 'var(--accent-ink)' }}
-            >
-              {refreshing ? 'BIST 100 Çekiliyor...' : '⚡ İlk BIST 100 Taramasını Başlat'}
-            </button>
+      ) : data?.scored_count === 0 ? (
+        <div className="p-8 rounded-3xl glass-card text-center space-y-3">
+          <div className="text-xs" style={{ color: 'var(--muted)' }}>
+            Henüz BIST mum verileri çekilmedi. İlk taramayı başlatmak için tek tıkla:
           </div>
-        ) : (
-          <div className="relative w-full overflow-hidden rounded-2xl" style={{ background: 'rgba(6,10,16,0.72)', border: '1px solid var(--border)' }}>
-            <svg viewBox="0 0 640 340" className="w-full h-[290px] sm:h-[340px] block">
-              {/* Sağ üst AL bölgesi vurgusu */}
-              <rect x="430" y="14" width="196" height="160" rx="16" fill="rgba(16,185,129,0.09)" stroke="rgba(16,185,129,0.28)" strokeDasharray="4 4" />
-              <text x="528" y="34" textAnchor="middle" fill="#34D399" fontSize="11" fontWeight="700" opacity="0.85">AL BÖLGESİ</text>
-
-              {/* Eksenler */}
-              <line x1="320" y1="14" x2="320" y2="326" stroke="rgba(255,255,255,0.1)" />
-              <line x1="14" y1="170" x2="626" y2="170" stroke="rgba(255,255,255,0.1)" />
-              <text x="618" y="164" textAnchor="end" fill="#94A3B8" fontSize="10">Teknik +100 →</text>
-              <text x="22" y="164" fill="#94A3B8" fontSize="10">← Teknik -100</text>
-              <text x="326" y="26" fill="#94A3B8" fontSize="10">↑ Güven / Temel</text>
-
-              {/* Küreler */}
-              {visibleStocks.filter((s) => s.price_try > 0).map((s, idx) => {
-                const cx = 320 + (Math.max(-95, Math.min(95, s.tech_score)) / 100) * 285;
-                // Y ekseni: temel puan varsa temel, yoksa güven + çakışma önleyici sabit dağıtım
-                const jitter = ((idx * 37) % 5 - 2) * 14;
-                const yMetric = s.fund_score !== 0 ? s.fund_score : (s.confidence - 50) * 2.2 + jitter;
-                const cy = 170 - (Math.max(-88, Math.min(88, yMetric)) / 100) * 138;
-                const lc = labelColor(s.label);
-                const isWatch = s.watched || s.in_portfolio;
-                const isCand = s.is_candidate;
-                const r = isWatch ? 13 : isCand ? 11 : 7;
-
-                return (
-                  <g
-                    key={s.symbol}
-                    onClick={() => openDossier(s.symbol)}
-                    className="cursor-pointer"
-                    style={{ transition: 'transform 0.2s' }}
-                  >
-                    <circle
-                      cx={cx}
-                      cy={cy}
-                      r={r}
-                      fill={isCand && !isWatch ? 'transparent' : lc.ring}
-                      fillOpacity={isWatch ? 0.9 : 0.45}
-                      stroke={lc.ring}
-                      strokeWidth={isCand ? 2.4 : isWatch ? 2 : 1}
-                    />
-                    {(isWatch || isCand || s.label === 'Al') && (
-                      <text
-                        x={cx}
-                        y={cy - r - 4}
-                        textAnchor="middle"
-                        fill={isWatch || isCand ? '#F8FAFC' : '#CBD5E1'}
-                        fontSize={isWatch ? '10' : '9'}
-                        fontWeight="700"
-                      >
-                        {s.symbol}
-                      </text>
-                    )}
-                  </g>
-                );
-              })}
-            </svg>
-          </div>
-        )}
-      </div>
+          <button
+            onClick={handleRefresh}
+            disabled={refreshing}
+            className="px-5 py-2.5 rounded-full text-xs font-bold cursor-pointer"
+            style={{ background: 'var(--accent)', color: 'var(--accent-ink)' }}
+          >
+            {refreshing ? 'BIST 100 Çekiliyor...' : '⚡ İlk BIST 100 Taramasını Başlat'}
+          </button>
+        </div>
+      ) : (
+        <PusulaChart
+          stocks={visibleStocks}
+          buyThreshold={data?.buy_threshold ?? (data?.regime === 'storm' ? 45 : 35)}
+          sellThreshold={data?.sell_threshold ?? -35}
+          regime={data?.regime || 'normal'}
+          onOpenDossier={(sym) => openDossier(sym)}
+        />
+      )}
 
       {/* 2. ADAYLAR (En Fazla 5) & ISINANLAR (3) */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
@@ -645,7 +615,7 @@ export const MarketHub: React.FC<Props> = ({ onToast }) => {
                       <span className="font-mono-num font-bold text-sm">{c.symbol}</span>
                       <span className="text-xs" style={{ color: 'var(--muted)' }}>{c.name}</span>
                       <span className="text-[10px] px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 font-bold">
-                        Al +{c.score} • %{c.confidence}
+                        Al +{c.score}{c.confidence != null ? ` • %${c.confidence}` : ''}
                       </span>
                     </div>
                     <div className="text-[11px] mt-0.5 line-clamp-1" style={{ color: 'var(--muted)' }}>

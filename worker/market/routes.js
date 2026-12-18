@@ -9,7 +9,7 @@ import {
   refreshMarketNews,
   refreshIpoRunway,
 } from "./v91.js";
-import { handleMarketV92Routes } from "./v92.js";
+import { handleMarketV92Routes, getReportCard } from "./v92.js";
 
 export const CORE_BIST_UNIVERSE = [
   { symbol: "XU100", kind: "index", name: "BIST 100 Endeksi", sector: "Endeks", katilim: 0 },
@@ -40,7 +40,7 @@ export const CORE_BIST_UNIVERSE = [
   { symbol: "ARCLK", kind: "stock", name: "Arçelik", sector: "Dayanıklı Tüketim", katilim: 1 },
   { symbol: "VESTL", kind: "stock", name: "Vestel Elektronik", sector: "Dayanıklı Tüketim", katilim: 1 },
   { symbol: "PETKM", kind: "stock", name: "Petkim", sector: "Kimya", katilim: 1 },
-  { symbol: "KOZAL", kind: "stock", name: "Koza Altın", sector: "Madencilik", katilim: 1 },
+  { symbol: "TRALT", kind: "stock", name: "Türk Altın İşletmeleri (ex-KOZAL)", sector: "Madencilik", katilim: 1 },
   { symbol: "GUBRF", kind: "stock", name: "Gübre Fabrikaları", sector: "Kimya", katilim: 1 },
   { symbol: "DOAS", kind: "stock", name: "Doğuş Otomotiv", sector: "Otomotiv", katilim: 1 },
   { symbol: "EKGYO", kind: "stock", name: "Emlak Konut GYO", sector: "GYO", katilim: 1 },
@@ -53,6 +53,36 @@ export const CORE_BIST_UNIVERSE = [
   { symbol: "ALARK", kind: "stock", name: "Alarko Holding", sector: "Holding", katilim: 0 },
   { symbol: "BRSAN", kind: "stock", name: "Borusan Boru", sector: "Metal", katilim: 1 },
   { symbol: "EUPWR", kind: "stock", name: "Europower Enerji", sector: "Enerji", katilim: 1 },
+  { symbol: "HALKB", kind: "stock", name: "Halkbank", sector: "Bankacılık", katilim: 0 },
+  { symbol: "VAKBN", kind: "stock", name: "VakıfBank", sector: "Bankacılık", katilim: 0 },
+  { symbol: "TTRAK", kind: "stock", name: "Türk Traktör", sector: "Otomotiv", katilim: 1 },
+  { symbol: "OTKAR", kind: "stock", name: "Otokar", sector: "Otomotiv", katilim: 1 },
+  { symbol: "MAVI", kind: "stock", name: "Mavi Giyim", sector: "Perakende", katilim: 1 },
+  { symbol: "SOKM", kind: "stock", name: "Şok Marketler", sector: "Perakende", katilim: 1 },
+  { symbol: "AKSEN", kind: "stock", name: "Aksa Enerji", sector: "Enerji", katilim: 1 },
+  { symbol: "ODAS", kind: "stock", name: "Odaş Elektrik", sector: "Enerji", katilim: 1 },
+  { symbol: "ZOREN", kind: "stock", name: "Zorlu Enerji", sector: "Enerji", katilim: 0 },
+  { symbol: "GESAN", kind: "stock", name: "Girişim Elektrik", sector: "Enerji", katilim: 1 },
+  { symbol: "SMRTG", kind: "stock", name: "Smart Güneş Enerjisi", sector: "Enerji", katilim: 1 },
+  { symbol: "YEOTK", kind: "stock", name: "YEO Teknoloji", sector: "Teknoloji", katilim: 1 },
+  { symbol: "LOGO", kind: "stock", name: "Logo Yazılım", sector: "Teknoloji", katilim: 1 },
+  { symbol: "CIMSA", kind: "stock", name: "Çimsa Çimento", sector: "Çimento", katilim: 1 },
+  { symbol: "AKCNS", kind: "stock", name: "Akçansa Çimento", sector: "Çimento", katilim: 1 },
+  { symbol: "KCAER", kind: "stock", name: "Kocaer Çelik", sector: "Metal", katilim: 1 },
+  { symbol: "ISDMR", kind: "stock", name: "İskenderun Demir Çelik", sector: "Metal", katilim: 1 },
+  { symbol: "AGHOL", kind: "stock", name: "AG Anadolu Grubu Holding", sector: "Holding", katilim: 0 },
+  { symbol: "DOHOL", kind: "stock", name: "Doğan Holding", sector: "Holding", katilim: 0 },
+  { symbol: "TKFEN", kind: "stock", name: "Tekfen Holding", sector: "Holding", katilim: 0 },
+  { symbol: "BERA", kind: "stock", name: "Bera Holding", sector: "Holding", katilim: 1 },
+  { symbol: "MPARK", kind: "stock", name: "MLP Sağlık (Medical Park)", sector: "Sağlık", katilim: 1 },
+  { symbol: "ECILC", kind: "stock", name: "Eczacıbaşı İlaç", sector: "Sağlık", katilim: 1 },
+  { symbol: "ISGYO", kind: "stock", name: "İş GYO", sector: "GYO", katilim: 0 },
+  { symbol: "TURSG", kind: "stock", name: "Türkiye Sigorta", sector: "Sigorta", katilim: 0 },
+  { symbol: "AKGRT", kind: "stock", name: "Aksigorta", sector: "Sigorta", katilim: 0 },
+  { symbol: "ISMEN", kind: "stock", name: "İş Yatırım", sector: "Finans", katilim: 0 },
+  { symbol: "CLEBI", kind: "stock", name: "Çelebi Hava Servisi", sector: "Havacılık", katilim: 1 },
+  { symbol: "ULUSE", kind: "stock", name: "Ulusoy Elektrik", sector: "Sanayi", katilim: 1 },
+  { symbol: "KONYA", kind: "stock", name: "Konya Çimento", sector: "Çimento", katilim: 1 },
 ];
 
 export async function ensureCoreInstruments(db) {
@@ -119,11 +149,33 @@ async function upsertBars(db, instrumentId, bars) {
   return bars.length;
 }
 
-export async function runMarketScoringBatch(db, range = "2y", limit = 42) {
+async function computeRealDaysHeld(db, instrumentId) {
+  const rows = (
+    await db
+      .prepare("SELECT label, score, signal_date FROM mk_signals WHERE instrument_id = ?1 ORDER BY signal_date DESC LIMIT 10")
+      .bind(instrumentId)
+      .all()
+  ).results || [];
+  if (!rows.length) return null;
+  const latest = rows[0];
+  let daysHeld = 1;
+  for (let i = 1; i < rows.length; i++) {
+    if (rows[i].label === latest.label) daysHeld++;
+    else break;
+  }
+  return { ...latest, days_held: daysHeld };
+}
+
+export async function runMarketScoringBatch(db, range = "2y", limit = 100) {
   await ensureCoreInstruments(db);
+  // KOZAL eski kodu pasife çek (TRALT yeni kod)
+  await db.prepare("UPDATE mk_instruments SET active = 0 WHERE symbol = 'KOZAL'").run().catch(() => {});
   const nowIso = new Date().toISOString();
   const insts = (
-    await db.prepare("SELECT * FROM mk_instruments WHERE active = 1 ORDER BY id ASC LIMIT ?1").bind(limit).all()
+    await db
+      .prepare("SELECT * FROM mk_instruments WHERE active = 1 AND kind IN ('index','stock') ORDER BY id ASC LIMIT ?1")
+      .bind(limit)
+      .all()
   ).results || [];
 
   const xu = insts.find((x) => x.symbol === "XU100");
@@ -141,8 +193,12 @@ export async function runMarketScoringBatch(db, range = "2y", limit = 42) {
   }
   const bistClose = bistBars.length ? Number(bistBars[bistBars.length - 1].close) : 0;
 
-  const weightRow = (await db.prepare("SELECT * FROM mk_weights ORDER BY version DESC LIMIT 1").first()) || DEFAULT_WEIGHTS;
-  const usdRow = await db.prepare("SELECT usd_try FROM rates_cache WHERE id = 1").first().catch(() => null);
+  const [weightRow, usdRow, rc] = await Promise.all([
+    db.prepare("SELECT * FROM mk_weights ORDER BY version DESC LIMIT 1").first(),
+    db.prepare("SELECT usd_try FROM rates_cache WHERE id = 1").first().catch(() => null),
+    getReportCard(db).catch(() => ({ ready: false, bucket_hit_rates: {} })),
+  ]);
+  const activeWeights = weightRow || DEFAULT_WEIGHTS;
   const usdTry = Number(usdRow?.usd_try || 0);
 
   let scored = 0;
@@ -169,34 +225,54 @@ export async function runMarketScoringBatch(db, range = "2y", limit = 42) {
     ).reverse();
     if (bars.length < 20) continue;
 
-    const prevSig = await db
-      .prepare("SELECT label, score, signal_date FROM mk_signals WHERE instrument_id = ?1 ORDER BY signal_date DESC LIMIT 1")
-      .bind(st.id)
-      .first();
-
+    const prevSig = await computeRealDaysHeld(db, st.id);
     const [newsScore, fundScore] = await Promise.all([
       computeNewsScoreForInstrument(db, st.id).catch(() => null),
       computeFundamentalScore(db, st.id, st.sector).catch(() => null),
     ]);
 
+    const bucketHitRate = rc.ready && rc.bucket_hit_rates?.Al != null ? rc.bucket_hit_rates.Al : null;
     const ev = evaluateInstrument({
       bars,
       bistBars,
       newsScore,
       fundScore,
-      prevSignal: prevSig ? { ...prevSig, days_held: 3 } : null,
+      prevSignal: prevSig,
       inPortfolio: false,
-      weights: weightRow,
+      weights: activeWeights,
+      bucketHitRate,
     });
 
     const sigDate = bars[bars.length - 1].bar_date;
-    const isCandidate = ev.label === "Al" && ev.confidence >= 55 && !ev.speculative_flag ? 1 : 0;
+    // Likidite filtresi (son 5 gün ort. hacim * fiyat >= 5M TL) + 2 gece üst üste Al (veya ilk taramada güçlü Al)
+    const last5 = bars.slice(-5);
+    const avgTurnover = last5.reduce((a, b) => a + Number(b.volume || 0) * Number(b.close || 0), 0) / Math.max(1, last5.length);
+    const liquidOk = avgTurnover >= 5_000_000 || avgTurnover === 0;
+    const consecutiveOk = !prevSig || prevSig.label === "Al" || ev.score >= 55;
+    const isCandidate = ev.label === "Al" && !ev.speculative_flag && liquidOk && consecutiveOk ? 1 : 0;
 
+    // ON CONFLICT DO UPDATE (INSERT OR REPLACE yerine — mk_outcomes satırları asla yetim kalmaz!)
     await db
       .prepare(
-        `INSERT OR REPLACE INTO mk_signals
+        `INSERT INTO mk_signals
          (instrument_id, signal_date, label, score, tech_score, news_score, fund_score, confidence, is_candidate, speculative_flag, regime, reasons_json, flip_condition, weight_version, price_try, bist100_close, usd_try, created_at)
-         VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18)`
+         VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18)
+         ON CONFLICT(instrument_id, signal_date) DO UPDATE SET
+           label = excluded.label,
+           score = excluded.score,
+           tech_score = excluded.tech_score,
+           news_score = excluded.news_score,
+           fund_score = excluded.fund_score,
+           confidence = excluded.confidence,
+           is_candidate = excluded.is_candidate,
+           speculative_flag = excluded.speculative_flag,
+           regime = excluded.regime,
+           reasons_json = excluded.reasons_json,
+           flip_condition = excluded.flip_condition,
+           weight_version = excluded.weight_version,
+           price_try = excluded.price_try,
+           bist100_close = excluded.bist100_close,
+           usd_try = excluded.usd_try`
       )
       .bind(
         st.id,
@@ -212,7 +288,7 @@ export async function runMarketScoringBatch(db, range = "2y", limit = 42) {
         ev.regime,
         JSON.stringify(ev.reasons),
         ev.flip_condition,
-        Number(weightRow.version || 1),
+        Number(activeWeights.version || 1),
         ev.price_try,
         bistClose,
         usdTry,
@@ -227,7 +303,7 @@ export async function runMarketScoringBatch(db, range = "2y", limit = 42) {
 export async function handleMarketRoutes(request, env, path, method, user, json) {
   if (!path.startsWith("/api/market")) return null;
   const now = new Date().toISOString();
-  await ensureCoreInstruments(env.DB);
+  // ensureCoreInstruments artık her GET isteğinde çağrılmaz (performans — sadece batch/cron'da)
 
   const v91Res = await handleMarketV91Routes(request, env, path, method, user, json);
   if (v91Res) return v91Res;
@@ -236,8 +312,8 @@ export async function handleMarketRoutes(request, env, path, method, user, json)
 
   // 1. GET /api/market/overview — Pusula + Adaylar + Isınanlar + Sektör Riski + Portföy
   if (path === "/api/market/overview" && method === "GET") {
-    const [instRes, watchRes, sigRes, paperRes, portRes, disRes] = await Promise.all([
-      env.DB.prepare("SELECT * FROM mk_instruments WHERE active = 1 ORDER BY symbol ASC").all(),
+    const [instRes, watchRes, sigRes, paperRes, portRes, disRes, rc] = await Promise.all([
+      env.DB.prepare("SELECT * FROM mk_instruments WHERE active = 1 AND kind = 'stock' ORDER BY symbol ASC").all(),
       env.DB.prepare("SELECT instrument_id, note FROM mk_watch WHERE user_id = ?1").bind(user.id).all(),
       env.DB.prepare(
         `SELECT s.* FROM mk_signals s
@@ -246,7 +322,9 @@ export async function handleMarketRoutes(request, env, path, method, user, json)
       ).all(),
       env.DB.prepare("SELECT * FROM mk_paper_trades WHERE user_id = ?1 ORDER BY id DESC").bind(user.id).all(),
       env.DB.prepare("SELECT asset_code, quantity FROM portfolio_holdings WHERE user_id = ?1").bind(user.id).all(),
-      env.DB.prepare("SELECT instrument_id FROM mk_dismissed_candidates WHERE user_id = ?1").bind(user.id).all(),
+      // "Gösterme" 10 gün sonra otomatik açılır
+      env.DB.prepare("SELECT instrument_id FROM mk_dismissed_candidates WHERE user_id = ?1 AND dismissed_at >= datetime('now', '-10 day')").bind(user.id).all(),
+      getReportCard(env.DB, user.id).catch(() => ({ ready: false, maturity_days: 0 })),
     ]);
 
     const watchSet = new Set((watchRes.results || []).map((w) => Number(w.instrument_id)));
@@ -254,10 +332,10 @@ export async function handleMarketRoutes(request, env, path, method, user, json)
     const portCodes = new Set((portRes.results || []).map((p) => String(p.asset_code || "").toUpperCase()));
     const sigMap = new Map((sigRes.results || []).map((s) => [Number(s.instrument_id), s]));
 
-    // Son 10 gün izi (Pusula kuyrukları için)
+    // Son 10 gün izi + 5 günlük momentum hesabı (Pusula y ekseni & izler için)
     const trailRes = (
       await env.DB.prepare(
-        "SELECT instrument_id, signal_date, tech_score, fund_score, score FROM mk_signals WHERE signal_date >= date('now', '-20 day') ORDER BY signal_date ASC"
+        "SELECT instrument_id, signal_date, tech_score, fund_score, score FROM mk_signals WHERE signal_date >= date('now', '-30 day') ORDER BY signal_date ASC"
       ).all()
     ).results || [];
     const trailMap = new Map();
@@ -272,16 +350,18 @@ export async function handleMarketRoutes(request, env, path, method, user, json)
     let bist100Close = 0;
 
     for (const inst of instRes.results || []) {
-      if (inst.kind === "index") continue;
       const sig = sigMap.get(Number(inst.id));
       const inPort = portCodes.has(inst.symbol.toUpperCase());
       if (sig?.regime === "storm") regime = "storm";
       if (sig?.bist100_close > 0) bist100Close = Number(sig.bist100_close);
       let reasons = [];
       try { reasons = JSON.parse(sig?.reasons_json || "[]"); } catch {}
-      // Sat sadece portföyde olan hissede çıkar
       const rawLabel = sig?.label || "Alma";
       const displayLabel = rawLabel === "Sat" && !inPort ? "Alma" : rawLabel;
+      const trList = (trailMap.get(Number(inst.id)) || []).slice(-6);
+      const curScore = sig ? Number(sig.score) : 0;
+      const prev5Score = trList.length >= 2 ? Number(trList[0].score) : curScore;
+      const momentum5d = Math.max(-30, Math.min(30, Math.round(curScore - prev5Score)));
 
       stocks.push({
         id: inst.id,
@@ -292,25 +372,31 @@ export async function handleMarketRoutes(request, env, path, method, user, json)
         watched: watchSet.has(Number(inst.id)),
         in_portfolio: inPort,
         label: displayLabel,
-        score: sig ? Number(sig.score) : 0,
+        score: curScore,
+        momentum: momentum5d,
         tech_score: sig ? Number(sig.tech_score) : 0,
         news_score: sig ? Number(sig.news_score) : 0,
         fund_score: sig ? Number(sig.fund_score) : 0,
-        confidence: sig ? Number(sig.confidence) : 50,
+        confidence: rc.ready && sig ? Number(sig.confidence) : null,
+        confidence_ready: Boolean(rc.ready),
+        maturity_days: Number(rc.maturity_days || 0),
         price_try: sig ? Number(sig.price_try) : 0,
         signal_date: sig?.signal_date || "",
         speculative_flag: Boolean(sig?.speculative_flag),
         flip_condition: sig?.flip_condition || "",
         reasons,
         is_candidate: Boolean(sig?.is_candidate) && !watchSet.has(Number(inst.id)) && !disSet.has(Number(inst.id)),
-        trail: (trailMap.get(Number(inst.id)) || []).slice(-10),
+        trail: trList.slice(-5),
       });
     }
+
+    const buyThreshold = regime === "storm" ? 45 : 35;
+    const sellThreshold = -35;
 
     // En fazla 5 aday (aynı sektörden max 2)
     const candidates = [];
     const secCount = new Map();
-    for (const st of stocks.filter((s) => s.is_candidate).sort((a, b) => b.score * b.confidence - a.score * a.confidence)) {
+    for (const st of stocks.filter((s) => s.is_candidate).sort((a, b) => b.score - a.score)) {
       const c = secCount.get(st.sector) || 0;
       if (c >= 2) continue;
       secCount.set(st.sector, c + 1);
@@ -318,9 +404,9 @@ export async function handleMarketRoutes(request, env, path, method, user, json)
       if (candidates.length >= 5) break;
     }
 
-    // Isınanlar: Al eşiğine en yakın 3 hisse (puan 15..34 arası)
+    // Isınanlar: Al eşiğine en yakın 3 hisse (fırtınada üst sınır 45, normalde 35)
     const warming = stocks
-      .filter((s) => s.label === "Alma" && s.score >= 12 && s.score < 35 && !s.speculative_flag)
+      .filter((s) => s.label === "Alma" && s.score >= 12 && s.score < buyThreshold && !s.speculative_flag)
       .sort((a, b) => b.score - a.score)
       .slice(0, 3);
 
@@ -352,6 +438,10 @@ export async function handleMarketRoutes(request, env, path, method, user, json)
     return json({
       ok: true,
       regime,
+      buy_threshold: buyThreshold,
+      sell_threshold: sellThreshold,
+      confidence_ready: Boolean(rc.ready),
+      maturity_days: Number(rc.maturity_days || 0),
       bist100_close: bist100Close,
       scored_count: stocks.filter((s) => s.price_try > 0).length,
       total_count: stocks.length,
@@ -363,14 +453,14 @@ export async function handleMarketRoutes(request, env, path, method, user, json)
     });
   }
 
-  // 2. GET /api/market/instrument/:symbol — Dosya Ekranı (Terazi + Mum Grafik + Etiket Şeridi)
+  // 2. GET /api/market/instrument/:symbol — Dosya Ekranı (Pusula ile %100 aynı ağırlık & histerezis!)
   const instMatch = path.match(/^\/api\/market\/instrument\/([A-Za-z0-9._-]+)$/);
   if (instMatch && method === "GET") {
     const sym = instMatch[1].toUpperCase();
     const inst = await env.DB.prepare("SELECT * FROM mk_instruments WHERE symbol = ?1").bind(sym).first();
     if (!inst) return json({ error: "Enstrüman bulunamadı." }, 404);
 
-    const [barsRes, sigsRes, watchRow, portRow, xuInst, newsRes, fundRow] = await Promise.all([
+    const [barsRes, sigsRes, watchRow, portRow, xuInst, newsRes, fundRow, weightRow, rc] = await Promise.all([
       env.DB.prepare("SELECT * FROM mk_bars WHERE instrument_id = ?1 ORDER BY bar_date DESC LIMIT 220").bind(inst.id).all(),
       env.DB.prepare("SELECT * FROM mk_signals WHERE instrument_id = ?1 ORDER BY signal_date DESC LIMIT 60").bind(inst.id).all(),
       env.DB.prepare("SELECT id FROM mk_watch WHERE user_id = ?1 AND instrument_id = ?2").bind(user.id, inst.id).first(),
@@ -378,6 +468,8 @@ export async function handleMarketRoutes(request, env, path, method, user, json)
       env.DB.prepare("SELECT id FROM mk_instruments WHERE symbol = 'XU100'").first(),
       env.DB.prepare("SELECT * FROM mk_news WHERE instrument_id = ?1 ORDER BY published_at DESC LIMIT 12").bind(inst.id).all(),
       env.DB.prepare("SELECT * FROM mk_fundamentals WHERE instrument_id = ?1 ORDER BY announced_at DESC LIMIT 1").bind(inst.id).first(),
+      env.DB.prepare("SELECT * FROM mk_weights ORDER BY version DESC LIMIT 1").first(),
+      getReportCard(env.DB, user.id).catch(() => ({ ready: false, maturity_days: 0, bucket_hit_rates: {} })),
     ]);
 
     const bars = (barsRes.results || []).reverse();
@@ -390,9 +482,10 @@ export async function handleMarketRoutes(request, env, path, method, user, json)
       ).results?.reverse() || [];
     }
 
-    const [newsScore, fundScore] = await Promise.all([
+    const [newsScore, fundScore, prevSig] = await Promise.all([
       computeNewsScoreForInstrument(env.DB, inst.id).catch(() => null),
       computeFundamentalScore(env.DB, inst.id, inst.sector).catch(() => null),
+      computeRealDaysHeld(env.DB, inst.id),
     ]);
 
     const liveEval = evaluateInstrument({
@@ -400,8 +493,17 @@ export async function handleMarketRoutes(request, env, path, method, user, json)
       bistBars,
       newsScore,
       fundScore,
+      prevSignal: prevSig,
       inPortfolio: Boolean(portRow),
+      weights: weightRow || DEFAULT_WEIGHTS,
+      bucketHitRate: rc.ready && rc.bucket_hit_rates?.Al != null ? rc.bucket_hit_rates.Al : null,
     });
+    liveEval.buy_threshold = liveEval.regime === "storm" ? 45 : 35;
+    liveEval.sell_threshold = -35;
+    liveEval.confidence_ready = Boolean(rc.ready);
+    liveEval.maturity_days = Number(rc.maturity_days || 0);
+    liveEval.has_news = newsScore != null;
+    liveEval.has_fundamentals = fundScore != null;
 
     return json({
       ok: true,
@@ -504,9 +606,20 @@ export async function handleMarketRoutes(request, env, path, method, user, json)
     return json({ ok: true, pnl_try: Math.round(pnlTry), pnl_pct: Number(pnlPct.toFixed(2)) });
   }
 
-  // 6. POST /api/market/refresh — Canlı BIST taraması & puanlama (Admin veya ilk boş açılışta tetiklenir)
+  // 6. POST /api/market/refresh — Canlı BIST taraması & puanlama (Sadece Admin + 10 dk hız sınırı)
   if (path === "/api/market/refresh" && method === "POST") {
-    const res = await runMarketScoringBatch(env.DB, "2y", 42);
+    if (user.role !== "admin") {
+      return json({ error: "Sadece yönetici BIST taraması tetikleyebilir." }, 403);
+    }
+    const nowSec = Math.floor(Date.now() / 1000);
+    const rlKey = `mkt_refresh:${user.id}`;
+    const rlRow = await env.DB.prepare("SELECT count, window_start FROM api_rate_limits WHERE key = ?1").bind(rlKey).first().catch(() => null);
+    if (rlRow && nowSec - Number(rlRow.window_start || 0) < 600) {
+      const waitMin = Math.ceil((600 - (nowSec - Number(rlRow.window_start || 0))) / 60);
+      return json({ error: `BIST taraması 10 dakikada 1 kez tetiklenebilir (${waitMin} dk bekle).` }, 429);
+    }
+    await env.DB.prepare("INSERT OR REPLACE INTO api_rate_limits (key, count, window_start) VALUES (?1, 1, ?2)").bind(rlKey, nowSec).run().catch(() => {});
+    const res = await runMarketScoringBatch(env.DB, "2y", 100);
     return json(res);
   }
 

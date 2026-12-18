@@ -9,13 +9,13 @@ import {
   refreshTelegramChannels,
   sendMonthlyWinnerReport,
 } from "./extras.js";
-import { handleV6Routes, scrapeCloudEvents, sendUserNtfy, runDailySubscriptionNtfy } from "./v6.js";
+import { handleV6Routes, scrapeCloudEvents, sendUserNtfy, runDailySubscriptionNtfy, flushPendingNotifications } from "./v6.js";
 import { handlePublicV8Routes, handleV8Routes } from "./v8.js";
 import { handleMarketRoutes, runMarketScoringBatch } from "./market/routes.js";
-import { refreshMarketNews, refreshIpoRunway } from "./market/v91.js";
-import { generateMorningBrief, evaluateMatureOutcomes } from "./market/v92.js";
+import { refreshMarketNews, refreshIpoRunway, refreshFundamentals } from "./market/v91.js";
+import { generateMorningBrief, evaluateMatureOutcomes, maybeAutoTuneWeights } from "./market/v92.js";
 
-const VERSION = "9.4.0";
+const VERSION = "10.0.0";
 
 // #2.3 D1 tabanlı başarısız giriş deneme sınırı (sadece yanlış şifre sayılır, doğru girişte sıfırlanır)
 async function isLoginBlocked(db, ip) {
@@ -46,12 +46,42 @@ async function clearLoginFailures(db, ip) {
   try { await db.prepare("DELETE FROM login_rate_limits WHERE ip = ?1").bind(ip).run(); } catch {}
 }
 
-// #2.2 Fail-closed: WORKER_API_KEY tanımlı değilse her zaman reddet
+// Genel D1 hız sınırı (register, AI uçları vb.)
+export async function checkRateLimit(db, key, maxHits, windowSec) {
+  try {
+    const nowSec = Math.floor(Date.now() / 1000);
+    const row = await db.prepare("SELECT count, window_start FROM api_rate_limits WHERE key = ?1").bind(key).first();
+    if (!row || nowSec - Number(row.window_start || 0) >= windowSec) {
+      await db
+        .prepare("INSERT OR REPLACE INTO api_rate_limits (key, count, window_start) VALUES (?1, 1, ?2)")
+        .bind(key, nowSec)
+        .run();
+      return { allowed: true, remaining: maxHits - 1 };
+    }
+    if (Number(row.count || 0) >= maxHits) {
+      return { allowed: false, remaining: 0, retryAfter: windowSec - (nowSec - Number(row.window_start || 0)) };
+    }
+    await db.prepare("UPDATE api_rate_limits SET count = count + 1 WHERE key = ?1").bind(key).run();
+    return { allowed: true, remaining: Math.max(0, maxHits - Number(row.count || 0) - 1) };
+  } catch {
+    return { allowed: true, remaining: maxHits };
+  }
+}
+
+// #2.2 Fail-closed + sabit süreli karşılaştırma: WORKER_API_KEY tanımlı değilse her zaman reddet
 function isWorkerAuthorized(request, env) {
   const secret = String(env.WORKER_API_KEY || "").trim();
   if (!secret) return false;
   const given = String(request.headers.get("X-Worker-Key") || "").trim();
-  return given === secret;
+  if (!given || given.length !== secret.length) return false;
+  const a = new TextEncoder().encode(given);
+  const b = new TextEncoder().encode(secret);
+  if (typeof crypto?.subtle?.timingSafeEqual === "function") {
+    return crypto.subtle.timingSafeEqual(a, b);
+  }
+  let diff = 0;
+  for (let i = 0; i < a.length; i++) diff |= a[i] ^ b[i];
+  return diff === 0;
 }
 
 function decodeHtmlEntities(s) {
@@ -118,9 +148,24 @@ const WAF_BRAVE_DOMAINS = [
 
 const CORS_HEADERS = {
   "Access-Control-Allow-Origin": "*",
-  "Access-Control-Allow-Methods": "GET, POST, PUT, DELETE, OPTIONS",
-  "Access-Control-Allow-Headers": "Content-Type, Authorization, x-hayye-key",
+  "Access-Control-Allow-Methods": "GET, POST, PUT, PATCH, DELETE, OPTIONS",
+  "Access-Control-Allow-Headers": "Content-Type, Authorization, x-hayye-key, X-Worker-Key",
 };
+
+const STATIC_SECURITY_HEADERS = {
+  "Content-Security-Policy": "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' https: data: blob:; connect-src 'self' https://hayyemarket.com https://www.hayyemarket.com http://127.0.0.1:47821 https://ntfy.sh; frame-ancestors 'none'",
+  "X-Content-Type-Options": "nosniff",
+  "Referrer-Policy": "strict-origin-when-cross-origin",
+  "X-Frame-Options": "DENY",
+};
+
+function withSecurityHeaders(resp) {
+  const h = new Headers(resp.headers);
+  for (const [k, v] of Object.entries(STATIC_SECURITY_HEADERS)) {
+    if (!h.has(k)) h.set(k, v);
+  }
+  return new Response(resp.body, { status: resp.status, statusText: resp.statusText, headers: h });
+}
 
 function json(data, status = 200) {
   return new Response(JSON.stringify(data), {
@@ -221,7 +266,7 @@ function extractModelCode(title) {
 let cachedRates = null;
 let cachedRatesAt = 0;
 
-async function fetchMarketRates() {
+async function fetchMarketRates(db = null) {
   const now = Date.now();
   if (cachedRates && now - cachedRatesAt < 10 * 60 * 1000) return cachedRates;
   let usd = 0;
@@ -293,6 +338,19 @@ async function fetchMarketRates() {
     updated_at: new Date().toISOString(),
   };
   cachedRatesAt = now;
+  // V3: rates_cache tablosunu canlı kurla senkronize tut
+  if (db && cachedRates.usd_try > 0) {
+    try {
+      await db
+        .prepare(
+          "INSERT OR REPLACE INTO rates_cache (id, usd_try, eur_try, gold_try, updated_at) VALUES (1, ?1, ?2, ?3, ?4)"
+        )
+        .bind(cachedRates.usd_try, cachedRates.eur_try, cachedRates.gold_gram_try, cachedRates.updated_at)
+        .run();
+    } catch (e) {
+      console.error("rates_cache write error:", e);
+    }
+  }
   return cachedRates;
 }
 
@@ -324,23 +382,49 @@ function detectUnitPrice(title, priceTry) {
 function computeLegalDiscountCheck(title, bestNew, listPrice, history) {
   const nowMs = Date.now();
   const tenDaysMs = 10 * 86400 * 1000;
-  const recent = (history || []).filter((h) => {
-    const t = Date.parse(h.ts || "");
-    return Number.isFinite(t) && nowMs - t <= tenDaysMs && Number(h.price_try) > 0;
-  });
-  const recentPrices = recent.map((h) => Number(h.price_try));
-  if (bestNew > 0) recentPrices.push(bestNew);
-  const min10d = recentPrices.length ? Math.min(...recentPrices) : bestNew;
-  const max10d = recentPrices.length ? Math.max(...recentPrices) : bestNew;
-  const oldestMs = (history || []).reduce((acc, h) => {
-    const t = Date.parse(h.ts || "");
-    return Number.isFinite(t) && t < acc ? t : acc;
-  }, nowMs);
+  const validHist = (history || [])
+    .map((h) => ({ t: Date.parse(h.ts || ""), p: Number(h.price_try) }))
+    .filter((h) => Number.isFinite(h.t) && h.p > 0)
+    .sort((a, b) => a.t - b.t);
+
+  const oldestMs = validHist.length ? validHist[0].t : nowMs;
   const historyDays = Math.max(0, Math.round((nowMs - oldestMs) / 86400000));
   const lp = listPrice && Number(listPrice) > 0 ? Number(listPrice) : null;
 
+  // V4: İndirim başlangıcını bul (fiyatın bugünkü seviyeye düştüğü ilk nokta)
+  let discountStartMs = nowMs;
+  for (let i = validHist.length - 1; i >= 0; i--) {
+    if (bestNew > 0 && validHist[i].p > bestNew * 1.015) {
+      discountStartMs = validHist[i + 1]?.t || nowMs;
+      break;
+    }
+  }
+  // İndirimden ÖNCEKİ 10 gün: [discountStartMs - 10g, discountStartMs) — bugünkü indirimli fiyat HARİÇ!
+  const prior10 = validHist.filter((h) => h.t >= discountStartMs - tenDaysMs && h.t < discountStartMs);
+  const recent10 = validHist.filter((h) => nowMs - h.t <= tenDaysMs);
+  const priorPrices = prior10.map((h) => h.p);
+  const min10d = priorPrices.length
+    ? Math.min(...priorPrices)
+    : recent10.length
+    ? Math.min(...recent10.map((h) => h.p))
+    : bestNew;
+  const max10d = recent10.length ? Math.max(...recent10.map((h) => h.p), bestNew || 0) : bestNew;
+
+  if (historyDays < 10 && priorPrices.length < 2) {
+    return {
+      status: "insufficient_data",
+      badge: "⏳ VERİ YETERSİZ",
+      min_10d_try: Math.round(min10d || bestNew),
+      max_10d_try: Math.round(max10d || bestNew),
+      list_price_try: lp ? Math.round(lp) : null,
+      history_days: historyDays,
+      explanation: `10 gün kuralı için henüz ${historyDays} günlük geçmiş var (10 gün tamamlanınca yasal denetim kesinleşir).`,
+      complaint_text: "",
+    };
+  }
+
   if (lp && bestNew > 0 && lp > bestNew * 1.03) {
-    if (min10d > 0 && lp > min10d * 1.03 && bestNew >= min10d * 0.99) {
+    if (min10d > 0 && lp > min10d * 1.03) {
       const fakePct = Math.round(((lp - min10d) / min10d) * 100);
       return {
         status: "violation",
@@ -349,8 +433,8 @@ function computeLegalDiscountCheck(title, bestNew, listPrice, history) {
         max_10d_try: Math.round(max10d),
         list_price_try: Math.round(lp),
         history_days: historyDays,
-        explanation: `Üstü çizili fiyat (${Math.round(lp).toLocaleString("tr-TR")} ₺), son 10 günün en düşük fiyatından (${Math.round(min10d).toLocaleString("tr-TR")} ₺) %${fakePct} şişirilmiş.`,
-        complaint_text: `10 Gün Kuralı İhlal Kanıtı — ${title}\nTarih: ${new Date().toLocaleDateString("tr-TR")}\nGüncel Fiyat: ${Math.round(bestNew)} TL\nÜstü Çizili İddia Edilen Fiyat: ${Math.round(lp)} TL\nSon 10 Günün En Düşük Fiyatı: ${Math.round(min10d)} TL\nNot: Fiyat Etiketi Yönetmeliği uyarınca önceki fiyat son 10 günün en düşük fiyatı olmalıdır.`,
+        explanation: `Üstü çizili fiyat (${Math.round(lp).toLocaleString("tr-TR")} ₺), indirim öncesi 10 günün en düşük fiyatından (${Math.round(min10d).toLocaleString("tr-TR")} ₺) %${fakePct} şişirilmiş.`,
+        complaint_text: `10 Gün Kuralı İhlal Kanıtı — ${title}\nTarih: ${new Date().toLocaleDateString("tr-TR")}\nGüncel Fiyat: ${Math.round(bestNew)} TL\nÜstü Çizili İddia Edilen Fiyat: ${Math.round(lp)} TL\nİndirim Öncesi 10 Günün En Düşük Fiyatı: ${Math.round(min10d)} TL\nNot: Fiyat Etiketi Yönetmeliği uyarınca önceki fiyat indirimden önceki 10 günün en düşük fiyatı olmalıdır.`,
       };
     }
     if (min10d > 0 && bestNew < min10d * 0.97) {
@@ -362,27 +446,27 @@ function computeLegalDiscountCheck(title, bestNew, listPrice, history) {
         max_10d_try: Math.round(max10d),
         list_price_try: Math.round(lp),
         history_days: historyDays,
-        explanation: `Son 10 günün en düşük fiyatının (${Math.round(min10d).toLocaleString("tr-TR")} ₺) %${realDrop} altında — yasal gerçek indirim.`,
+        explanation: `İndirim öncesi 10 günün en düşük fiyatının (${Math.round(min10d).toLocaleString("tr-TR")} ₺) %${realDrop} altında — yasal gerçek indirim.`,
         complaint_text: "",
       };
     }
   }
 
-  if (recent.length >= 2 && bestNew > 0 && max10d > bestNew * 1.04 && bestNew <= min10d * 1.01) {
-    const dropPct = Math.round(((max10d - bestNew) / max10d) * 100);
+  if (priorPrices.length >= 1 && bestNew > 0 && bestNew < min10d * 0.97) {
+    const dropPct = Math.round(((min10d - bestNew) / min10d) * 100);
     return {
       status: "genuine",
-      badge: "⚖️ 10 GÜN DİBİNDE",
+      badge: "⚖️ GERÇEK İNDİRİM",
       min_10d_try: Math.round(min10d),
       max_10d_try: Math.round(max10d),
       list_price_try: lp ? Math.round(lp) : null,
       history_days: historyDays,
-      explanation: `Son 10 günün en yüksek fiyatından %${dropPct} aşağıda ve 10 günlük dip seviyede.`,
+      explanation: `İndirim öncesi 10 günün dip fiyatından (%${dropPct}) daha ucuz.`,
       complaint_text: "",
     };
   }
 
-  if (recent.length >= 2 || historyDays >= 2) {
+  if (recent10.length >= 2 || historyDays >= 2) {
     return {
       status: "fair",
       badge: "⚖️ DÜRÜST FİYAT",
@@ -495,11 +579,19 @@ function scoreOffer(storeName, sellerName, priceTry, medianPrice, isFake) {
 }
 
 function computeVerdict(bestNew, history) {
-  const prices = history.map((h) => Number(h.price_try)).filter((v) => v > 0);
-  if (bestNew > 0 && !prices.length) prices.push(bestNew);
-  const avg = prices.length ? prices.reduce((a, b) => a + b, 0) / prices.length : bestNew;
-  const minAll = prices.length ? Math.min(...prices) : bestNew;
-  const maxAll = prices.length ? Math.max(...prices) : bestNew;
+  const cutoff30 = Date.now() - 30 * 86400 * 1000;
+  const allPrices = (history || []).map((h) => Number(h.price_try)).filter((v) => v > 0);
+  const recent30 = (history || [])
+    .filter((h) => {
+      const t = Date.parse(h.ts || "");
+      return Number.isFinite(t) && t >= cutoff30 && Number(h.price_try) > 0;
+    })
+    .map((h) => Number(h.price_try));
+  const avgPool = recent30.length ? recent30 : allPrices;
+  if (bestNew > 0 && !avgPool.length) avgPool.push(bestNew);
+  const avg = avgPool.length ? avgPool.reduce((a, b) => a + b, 0) / avgPool.length : bestNew;
+  const minAll = allPrices.length ? Math.min(...allPrices) : bestNew;
+  const maxAll = allPrices.length ? Math.max(...allPrices) : bestNew;
   const pct = avg > 0 ? ((bestNew - avg) / avg) * 100 : 0;
 
   let status = "NORMAL";
@@ -615,18 +707,25 @@ async function getHealthStatus(db) {
   const map = new Map((hbRes.results || []).map((r) => [r.worker_id, r]));
   const check = (id, maxAgeMs) => {
     const row = map.get(id);
-    if (!row?.last_seen) return { online: false, last_seen: "" };
-    const age = now - Date.parse(row.last_seen);
-    return { online: Number.isFinite(age) && age < maxAgeMs, last_seen: row.last_seen };
+    if (!row?.last_seen) return { online: false, last_seen: "", age_sec: null };
+    const age = Math.max(0, now - Date.parse(row.last_seen));
+    return {
+      online: Number.isFinite(age) && age < maxAgeMs,
+      last_seen: row.last_seen,
+      age_sec: Number.isFinite(age) ? Math.round(age / 1000) : null,
+    };
   };
-  const pc = check("pc", 45_000);
-  const brave = check("brave", 75_000);
+  // V5: Kalp atışı 60 sn -> eşik 2.5x = 150 sn (titreme biter)
+  const pc = check("pc", 150_000);
+  const brave = check("brave", 150_000);
   return {
     version: VERSION,
     pc_online: pc.online,
     pc_last_seen: pc.last_seen,
+    pc_age_sec: pc.age_sec,
     brave_online: brave.online,
     brave_last_seen: brave.last_seen,
+    brave_age_sec: brave.age_sec,
     pending_jobs: Number(pendRes?.cnt || 0),
   };
 }
@@ -658,36 +757,51 @@ async function listProducts(db, user) {
   const visibleIds = await getVisibleWorkspaces(db, user);
   const placeholders = visibleIds.map((_, i) => `?${i + 1}`).join(",");
 
-  const [fRes, pRes, oRes, uRes, hRes, usrRes] = await Promise.all([
-    db.prepare("SELECT id, name FROM folders").all(),
+  const [fRes, pRes, usrRes] = await Promise.all([
+    db.prepare(`SELECT id, name FROM folders WHERE workspace_id IN (${placeholders})`).bind(...visibleIds).all(),
     db.prepare(`SELECT * FROM products WHERE workspace_id IN (${placeholders}) ORDER BY id DESC`).bind(...visibleIds).all(),
-    db.prepare("SELECT * FROM offers ORDER BY price_try ASC").all(),
-    db.prepare("SELECT * FROM used_listings ORDER BY price_try ASC").all(),
-    db.prepare("SELECT * FROM price_history ORDER BY ts ASC").all(),
     db.prepare("SELECT id, display_name FROM users").all(),
   ]);
+
+  const rawProducts = pRes.results || [];
+  const pids = rawProducts.map((p) => Number(p.id)).filter((id) => id > 0);
+  let oRows = [];
+  let uRows = [];
+  let hRows = [];
+  if (pids.length > 0) {
+    const pPh = pids.map((_, i) => `?${i + 1}`).join(",");
+    const cut30 = new Date(Date.now() - 35 * 86400_000).toISOString();
+    const [oRes, uRes, hRes] = await Promise.all([
+      db.prepare(`SELECT * FROM offers WHERE product_id IN (${pPh}) ORDER BY price_try ASC`).bind(...pids).all(),
+      db.prepare(`SELECT * FROM used_listings WHERE product_id IN (${pPh}) ORDER BY price_try ASC`).bind(...pids).all(),
+      db.prepare(`SELECT * FROM price_history WHERE product_id IN (${pPh}) AND ts >= ?${pids.length + 1} ORDER BY ts ASC`).bind(...pids, cut30).all(),
+    ]);
+    oRows = oRes.results || [];
+    uRows = uRes.results || [];
+    hRows = hRes.results || [];
+  }
 
   const folderMap = new Map((fRes.results || []).map((f) => [f.id, f.name]));
   const userMap = new Map((usrRes.results || []).map((u) => [u.id, u.display_name]));
   const offersByP = new Map();
-  for (const o of oRes.results || []) {
+  for (const o of oRows) {
     if (!offersByP.has(o.product_id)) offersByP.set(o.product_id, []);
     offersByP.get(o.product_id).push(o);
   }
   const usedByP = new Map();
-  for (const u of uRes.results || []) {
+  for (const u of uRows) {
     if (!usedByP.has(u.product_id)) usedByP.set(u.product_id, []);
     usedByP.get(u.product_id).push(u);
   }
   const histByP = new Map();
-  for (const h of hRes.results || []) {
+  for (const h of hRows) {
     if (!histByP.has(h.product_id)) histByP.set(h.product_id, []);
     histByP.get(h.product_id).push({
       ts: h.ts, price_try: Number(h.price_try), usd_rate: Number(h.usd_rate), source: h.source,
     });
   }
 
-  const list = (pRes.results || []).filter((p) => {
+  const list = rawProducts.filter((p) => {
     // Partner (İlayda) başka workspace'teki gizli sürpriz hediyeleri görmez!
     if (user && Number(p.workspace_id) !== user.id && Boolean(p.is_secret_gift)) return false;
     return true;
@@ -982,7 +1096,24 @@ async function resolveAutoFolderId(db, workspaceId, folderId, title, urlStr) {
   return hit ? Number(hit.id) : folderId || 1;
 }
 
-async function upsertProduct(db, data) {
+async function insertOffer(db, pid, storeName, sellerName, priceTry, url, nowIso = new Date().toISOString()) {
+  const pr = Number(priceTry || 0);
+  if (!pid || pr <= 0) return;
+  const cleanStore = cleanStoreName(storeName, url);
+  const cleanSeller = cleanStoreName(sellerName || cleanStore, url);
+  await db
+    .prepare("DELETE FROM offers WHERE product_id = ?1 AND lower(ltrim(store_name, '/')) = lower(?2)")
+    .bind(pid, cleanStore)
+    .run();
+  await db
+    .prepare(
+      "INSERT INTO offers (product_id, store_name, seller_name, price_try, shipping_try, in_stock, url, updated_at) VALUES (?1, ?2, ?3, ?4, 0, 1, ?5, ?6)"
+    )
+    .bind(pid, cleanStore, cleanSeller, pr, url || "", nowIso)
+    .run();
+}
+
+async function upsertProduct(db, data, env = null) {
   const {
     workspace_id = 1, added_by = "Metehan", folder_id, title, image_url, primary_url,
     store_name, seller_name, price_try, usd_rate, source, sizes, scrape_status, scrape_source,
@@ -1028,20 +1159,23 @@ async function upsertProduct(db, data) {
     if (wRow?.watch_size) {
       const hit = sizes.find((s) => String(s.size || "").toUpperCase() === String(wRow.watch_size).toUpperCase() && s.in_stock);
       if (hit) {
-        await sendUserNtfy(db, Number(wRow.workspace_id || 1), "👗 Beden Stoğa Girdi!", `${wRow.title} (${wRow.watch_size} beden) stoğa döndü!`, ["shirt", "fire"]);
+        await sendUserNtfy(
+          db,
+          Number(wRow.workspace_id || 1),
+          "👗 Beden Stoğa Girdi!",
+          `${wRow.title} (${wRow.watch_size} beden) stoğa döndü!`,
+          ["shirt", "fire"],
+          "watch_size",
+          env
+        );
       }
     }
   }
 
   if (price_try > 0 && pid) {
     const cleanStore = cleanStoreName(store_name, primary_url);
-    const cleanSeller = cleanStoreName(seller_name || cleanStore, primary_url);
-    await db.prepare("DELETE FROM offers WHERE product_id = ?1 AND lower(store_name) = lower(?2)").bind(pid, cleanStore).run();
-    await db
-      .prepare("INSERT INTO offers (product_id, store_name, seller_name, price_try, shipping_try, in_stock, url, updated_at) VALUES (?1, ?2, ?3, ?4, 0, 1, ?5, ?6)")
-      .bind(pid, cleanStore, cleanSeller, price_try, primary_url || "", now)
-      .run();
-    // Fiyat değişmediyse son 24 saat içinde gereksiz tekrar satırı yazma
+    await insertOffer(db, pid, cleanStore, seller_name || cleanStore, price_try, primary_url || "", now);
+    // V2: Fiyat değişmediyse son 24 saat içinde gereksiz tekrar satırı yazma
     const lastHist = await db
       .prepare("SELECT price_try, ts FROM price_history WHERE product_id = ?1 ORDER BY id DESC LIMIT 1")
       .bind(pid)
@@ -1057,10 +1191,16 @@ async function upsertProduct(db, data) {
 
     const targetP = existing?.target_price_try != null ? Number(existing.target_price_try) : null;
     if (targetP && price_try <= targetP) {
-      await sendAlerts(db, workspace_id, `🎯 Hedef Fiyat Yakalandı: ${title || existing?.title}`, `Güncel: ${price_try.toLocaleString("tr-TR")} ₺ (Hedef: ${targetP.toLocaleString("tr-TR")} ₺) — ${store_name}`, primary_url);
+      const ttl = `🎯 Hedef Fiyat Yakalandı: ${title || existing?.title}`;
+      const msg = `Güncel: ${price_try.toLocaleString("tr-TR")} ₺ (Hedef: ${targetP.toLocaleString("tr-TR")} ₺) — ${cleanStore}`;
+      await sendAlerts(db, workspace_id, ttl, msg, primary_url);
+      await sendUserNtfy(db, workspace_id, ttl, msg, ["dart", "moneybag"], "price_drop", env);
     } else if (prevBest > 0 && price_try <= prevBest * 0.95) {
       const dropPct = Math.round(((prevBest - price_try) / prevBest) * 100);
-      await sendAlerts(db, workspace_id, `📉 %${dropPct} Fiyat Düşüşü: ${title || existing?.title}`, `${prevBest.toLocaleString("tr-TR")} ₺ → ${price_try.toLocaleString("tr-TR")} ₺ (${store_name})`, primary_url);
+      const ttl = `📉 %${dropPct} Fiyat Düşüşü: ${title || existing?.title}`;
+      const msg = `${prevBest.toLocaleString("tr-TR")} ₺ → ${price_try.toLocaleString("tr-TR")} ₺ (${cleanStore})`;
+      await sendAlerts(db, workspace_id, ttl, msg, primary_url);
+      await sendUserNtfy(db, workspace_id, ttl, msg, ["chart_with_downwards_trend"], "price_drop", env);
     }
   }
   return pid;
@@ -1079,8 +1219,14 @@ export default {
       if (method === "GET" && path === "/ping") {
         return json({ ok: true, app: "Hayye Market", version: VERSION, mode: "cloudflare-d1", domain: PUBLIC_ORIGIN });
       }
-      if (method === "GET" && path === "/api/rates") return json(await fetchMarketRates());
-      if (method === "GET" && path === "/api/health-status") return json(await getHealthStatus(env.DB));
+      if (method === "GET" && path === "/api/rates") return json(await fetchMarketRates(env.DB));
+      if (method === "GET" && path === "/api/health-status") {
+        const u = await getCurrentUser(request, env.DB);
+        if (!u && !isWorkerAuthorized(request, env)) {
+          return json({ error: "Oturum gerekli." }, 401);
+        }
+        return json(await getHealthStatus(env.DB));
+      }
 
       if (method === "POST" && path === "/api/heartbeat") {
         if (!isWorkerAuthorized(request, env)) return json({ error: "Worker anahtarı geçersiz" }, 401);
@@ -1102,6 +1248,11 @@ export default {
       }
 
       if (method === "POST" && path === "/api/auth/register") {
+        const ip = request.headers.get("CF-Connecting-IP") || "local";
+        const rl = await checkRateLimit(env.DB, `reg:${ip}`, 5, 60);
+        if (!rl.allowed) {
+          return json({ error: "Çok fazla kayıt denemesi. 1 dakika sonra tekrar dene." }, 429);
+        }
         const b = await request.json();
         const username = String(b.username || "").trim().toLowerCase().replace(/[^a-z0-9._-]/g, "");
         const displayName = String(b.display_name || username).trim();
@@ -1118,21 +1269,30 @@ export default {
         const isFirst = Number(cnt?.c || 0) === 0;
         let role = "user";
         let partnerWs = null;
+        const now = new Date().toISOString();
 
         if (isFirst) {
           role = "admin";
         } else {
           if (!inviteCode) return json({ error: "Kayıt için davet kodu gerekli." }, 400);
           const inv = await env.DB.prepare("SELECT * FROM invite_codes WHERE upper(code) = ?1").bind(inviteCode).first();
-          if (!inv) return json({ error: "Geçersiz davet kodu." }, 403);
-          if (Number(inv.used_count) >= Number(inv.max_uses)) return json({ error: "Bu davet kodunun kullanım limiti dolmuş." }, 403);
+          if (!inv || Number(inv.active ?? 1) === 0) return json({ error: "Geçersiz veya kapatılmış davet kodu." }, 403);
+          if (inv.expires_at && String(inv.expires_at) < now) return json({ error: "Bu davet kodunun süresi dolmuş." }, 403);
+          // Atomik kullanım artışı — yarış koşulu (race condition) engellenir
+          const upd = await env.DB
+            .prepare(
+              "UPDATE invite_codes SET used_count = used_count + 1 WHERE code = ?1 AND active = 1 AND used_count < max_uses AND (expires_at IS NULL OR expires_at > ?2)"
+            )
+            .bind(inv.code, now)
+            .run();
+          if (Number(upd.meta?.changes || 0) !== 1) {
+            return json({ error: "Bu davet kodunun kullanım limiti dolmuş." }, 403);
+          }
           role = inv.role || "user";
           partnerWs = inv.partner_workspace_id ?? null;
-          await env.DB.prepare("UPDATE invite_codes SET used_count = used_count + 1 WHERE code = ?1").bind(inv.code).run();
         }
 
         const hash = await hashPassword(password);
-        const now = new Date().toISOString();
         const res = await env.DB
           .prepare("INSERT INTO users (username, display_name, password_hash, role, partner_workspace_id, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6)")
           .bind(username, displayName, hash, role, partnerWs, now)
@@ -1236,7 +1396,7 @@ export default {
         try { jobPayload = JSON.parse(jobRow?.payload_json || "{}"); } catch {}
 
         if (b.ok && b.result) {
-          const rates = await fetchMarketRates();
+          const rates = await fetchMarketRates(env.DB);
           const wsId = Number(jobPayload.workspace_id || 1);
           if (jobRow?.kind === "scrape_url" || jobRow?.kind === "refresh_product") {
             const r = b.result;
@@ -1260,9 +1420,7 @@ export default {
               if (Array.isArray(r.offers) && pid) {
                 for (const ofr of r.offers.slice(0, 12)) {
                   if (Number(ofr.price_try) > 0) {
-                    await env.DB.prepare("DELETE FROM offers WHERE product_id = ?1 AND lower(store_name) = lower(?2)").bind(pid, ofr.store_name).run();
-                    await env.DB.prepare("INSERT INTO offers (product_id, store_name, seller_name, price_try, shipping_try, in_stock, url, updated_at) VALUES (?1, ?2, ?3, ?4, 0, 1, ?5, ?6)")
-                      .bind(pid, ofr.store_name, ofr.seller_name || ofr.store_name, Number(ofr.price_try), ofr.url || jobPayload.url || "", now).run();
+                    await insertOffer(env.DB, pid, ofr.store_name, ofr.seller_name || ofr.store_name, Number(ofr.price_try), ofr.url || jobPayload.url || "", now);
                   }
                 }
               }
@@ -1276,18 +1434,17 @@ export default {
               const pr = Number(ofr.price_try || 0);
               if (pr <= 0) continue;
               if (refPrice > 0 && pr > refPrice * 2.2) continue;
-              const key = String(ofr.store_name || "Mağaza").trim().toLowerCase();
+              const cleanName = cleanStoreName(ofr.store_name, ofr.url || "");
+              const key = cleanName.toLowerCase();
               const prev = cheapestByStore.get(key);
-              if (!prev || pr < Number(prev.price_try)) cheapestByStore.set(key, ofr);
+              if (!prev || pr < Number(prev.price_try)) cheapestByStore.set(key, { ...ofr, store_name: cleanName });
             }
             for (const [key, ofr] of cheapestByStore.entries()) {
               const pr = Number(ofr.price_try);
-              const curStoreRow = await env.DB.prepare("SELECT MIN(price_try) as m FROM offers WHERE product_id = ?1 AND lower(store_name) = ?2").bind(pid, key).first();
+              const curStoreRow = await env.DB.prepare("SELECT MIN(price_try) as m FROM offers WHERE product_id = ?1 AND lower(ltrim(store_name, '/')) = ?2").bind(pid, key).first();
               const curStorePrice = Number(curStoreRow?.m || 0);
               if (curStorePrice > 0 && pr >= curStorePrice) continue;
-              await env.DB.prepare("DELETE FROM offers WHERE product_id = ?1 AND lower(store_name) = ?2").bind(pid, key).run();
-              await env.DB.prepare("INSERT INTO offers (product_id, store_name, seller_name, price_try, shipping_try, in_stock, url, updated_at) VALUES (?1, ?2, ?3, ?4, 0, 1, ?5, ?6)")
-                .bind(pid, ofr.store_name, ofr.seller_name || ofr.store_name, pr, ofr.url || "", now).run();
+              await insertOffer(env.DB, pid, ofr.store_name, ofr.seller_name || ofr.store_name, pr, ofr.url || "", now);
             }
           } else if (jobRow?.kind === "sniper_scan" && Array.isArray(b.result.listings)) {
             const maxP = Number(jobPayload.max_price_try || 0);
@@ -1314,7 +1471,7 @@ export default {
         const wsId = user?.id || 1;
         const addedBy = user?.display_name || "Metehan";
         const b = await request.json();
-        const rates = await fetchMarketRates();
+        const rates = await fetchMarketRates(env.DB);
         let synced = 0;
         if (Array.isArray(b.products)) {
           for (const p of b.products) {
@@ -1419,15 +1576,28 @@ export default {
         if (path === "/api/auth/invites" && method === "POST") {
           if (activeUser.role !== "admin") return json({ error: "Yetkisiz" }, 403);
           const b = await request.json();
-          const code = String(b.code || `HAYYE-${Math.random().toString(36).slice(2, 6).toUpperCase()}`).trim().toUpperCase();
+          const alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+          const randBytes = new Uint8Array(10);
+          crypto.getRandomValues(randBytes);
+          const randCode = Array.from(randBytes, (x) => alphabet[x % alphabet.length]).join("");
+          const code = String(b.code || `HAYYE-${randCode}`).trim().toUpperCase();
           const role = b.role === "partner" ? "partner" : "user";
           const partnerWs = role === "partner" ? activeUser.id : null;
           const maxUses = Math.max(1, Number(b.max_uses || 10));
+          const expDays = Number(b.expires_in_days || 0);
+          const expiresAt = expDays > 0 ? new Date(Date.now() + expDays * 86400_000).toISOString() : null;
           await env.DB
-            .prepare("INSERT INTO invite_codes (code, role, partner_workspace_id, max_uses, used_count, note, created_at) VALUES (?1, ?2, ?3, ?4, 0, ?5, ?6)")
-            .bind(code, role, partnerWs, maxUses, String(b.note || ""), new Date().toISOString())
+            .prepare("INSERT INTO invite_codes (code, role, partner_workspace_id, max_uses, used_count, note, active, expires_at, created_at) VALUES (?1, ?2, ?3, ?4, 0, ?5, 1, ?6, ?7)")
+            .bind(code, role, partnerWs, maxUses, String(b.note || ""), expiresAt, new Date().toISOString())
             .run();
-          return json({ code, role, max_uses: maxUses });
+          return json({ code, role, max_uses: maxUses, expires_at: expiresAt });
+        }
+
+        const invPatch = path.match(/^\/api\/auth\/invites\/([^/]+)\/close$/);
+        if (method === "POST" && invPatch) {
+          if (activeUser.role !== "admin") return json({ error: "Yetkisiz" }, 403);
+          await env.DB.prepare("UPDATE invite_codes SET active = 0 WHERE code = ?1").bind(decodeURIComponent(invPatch[1])).run();
+          return json({ ok: true });
         }
 
         const invDel = path.match(/^\/api\/auth\/invites\/([^/]+)$/);
@@ -1464,7 +1634,7 @@ export default {
 
         if (method === "POST" && path === "/api/track-candidate") {
           const b = await request.json();
-          const rates = await fetchMarketRates();
+          const rates = await fetchMarketRates(env.DB);
           const pid = await upsertProduct(env.DB, {
             workspace_id: activeUser.id,
             added_by: activeUser.display_name,
@@ -1492,7 +1662,7 @@ export default {
           const targetUrl = String(b.url || "").trim();
           if (!targetUrl.startsWith("http")) return json({ error: "Geçerli http/https linki gir." }, 400);
           const folderId = Number(b.folderId || b.folder_id || 1);
-          const rates = await fetchMarketRates();
+          const rates = await fetchMarketRates(env.DB);
           const host = new URL(targetUrl).hostname.replace(/^www\./, "");
 
           if (!isWafHost(targetUrl)) {
@@ -1559,7 +1729,7 @@ export default {
           }
 
           if (method === "POST" && action === "refresh") {
-            const rates = await fetchMarketRates();
+            const rates = await fetchMarketRates(env.DB);
             if (!isWafHost(pRow.primary_url)) {
               const l1 = await scrapeLayer1(pRow.primary_url);
               if (l1.ok && l1.price_try > 0) {
@@ -1596,7 +1766,8 @@ export default {
           }
           if (method === "POST" && action === "vote") {
             const b = await request.json();
-            const col = String(b.who || "").toLowerCase() === "ilayda" ? "vote_ilayda" : "vote_metehan";
+            // Güvenlik (G4): Oy sütunu gövdedeki b.who'dan değil, oturumdaki kullanıcıdan türetilir
+            const col = activeUser.role === "partner" ? "vote_ilayda" : "vote_metehan";
             const v = ["buy", "wait", "pass"].includes(String(b.vote || "").toLowerCase()) ? String(b.vote).toLowerCase() : "";
             await env.DB.prepare(`UPDATE products SET ${col} = ?1 WHERE id = ?2`).bind(v, pid).run();
             if (b.note !== undefined && b.note !== null) {
@@ -1628,7 +1799,12 @@ export default {
           }
           if (method === "POST" && action === "move") {
             const b = await request.json();
-            await env.DB.prepare("UPDATE products SET folder_id = ?1 WHERE id = ?2").bind(Number(b.folderId || 1), pid).run();
+            const targetFolderId = Number(b.folderId || 1);
+            const fRow = await env.DB.prepare("SELECT workspace_id FROM folders WHERE id = ?1").bind(targetFolderId).first();
+            if (!fRow || !visibleWs.includes(Number(fRow.workspace_id || 1))) {
+              return json({ error: "Hedef klasöre taşıma yetkin yok." }, 403);
+            }
+            await env.DB.prepare("UPDATE products SET folder_id = ?1 WHERE id = ?2").bind(targetFolderId, pid).run();
             return json({ ok: true });
           }
         }
@@ -1667,10 +1843,15 @@ export default {
 
         if (method === "POST" && path === "/api/used") {
           const req = await request.json();
+          const pid = Number(req.product_id || 0);
+          const pRow = await env.DB.prepare("SELECT workspace_id FROM products WHERE id = ?1").bind(pid).first();
+          if (!pRow || !visibleWs.includes(Number(pRow.workspace_id || 1))) {
+            return json({ error: "Bu ürüne 2. el ilanı ekleme yetkin yok." }, 403);
+          }
           const now = new Date().toISOString();
           const res = await env.DB
             .prepare(`INSERT INTO used_listings (product_id, platform, title, price_try, city, seller_name, param_guvende, has_invoice_box, photo_count, url, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)`)
-            .bind(req.product_id, req.platform || "Sahibinden", req.title, Number(req.price_try), req.city || "İstanbul", req.seller_name || "Bireysel", req.param_guvende ? 1 : 0, req.has_invoice_box ? 1 : 0, Number(req.photo_count || 3), req.url || "", now)
+            .bind(pid, req.platform || "Sahibinden", req.title, Number(req.price_try), req.city || "İstanbul", req.seller_name || "Bireysel", req.param_guvende ? 1 : 0, req.has_invoice_box ? 1 : 0, Number(req.photo_count || 3), req.url || "", now)
             .run();
           return json({ id: res.meta?.last_row_id });
         }
@@ -1687,6 +1868,9 @@ export default {
         }
 
         if (method === "GET" && path === "/api/discover-archive") {
+          if (activeUser.role !== "admin") {
+            return json([]);
+          }
           return json((await env.DB.prepare("SELECT * FROM discover_archive ORDER BY seen_at DESC LIMIT 80").all()).results || []);
         }
         if (method === "POST" && path === "/api/preview-url") {
@@ -1772,40 +1956,59 @@ export default {
             is_new: false,
             badge: r.drop_pct ? `-%${Math.round(r.drop_pct)}` : "FIRSAT",
           }));
-          const tgItems = (tgRes.results || []).map((t) => {
-            const title = decodeHtmlEntities(t.title);
-            const cat = /zara|nike|adidas|ayakkabı|kazak|ceket|tişört|giyim/i.test(title)
-              ? "fashion"
-              : /parfüm|sephora|gratis|krem|makyaj|kozmetik/i.test(title)
-              ? "cosmetics"
-              : /airfryer|dyson|kahve|süpürge|mutfak|blender/i.test(title)
-              ? "home"
-              : "tech";
-            const pctM = title.match(/%\s*(\d{1,2})/);
-            const drop = pctM ? Number(pctM[1]) : 0;
-            const realPrice = extractBestDealPrice(title, t.price_try);
-            const ageHours = t.posted_at ? Math.max(0, (Date.now() - new Date(t.posted_at).getTime()) / 3600_000) : 24;
-            const recencyBonus = ageHours < 6 ? 18 : ageHours < 24 ? 10 : 0;
-            const personalHit = hasPersonalMatch(title);
-            const dynamicHeat = Math.min(99, Math.max(55, 60 + Math.min(30, drop) + recencyBonus + (personalHit ? 15 : 0)));
-            return {
-              id: `tg-${t.id}`,
-              title: title.slice(0, 110),
-              brand: t.channel_label || `@${t.channel}`,
-              category: cat,
-              price_try: realPrice,
-              drop_pct: drop,
-              image_url: t.image_url || "",
-              url: t.url || `https://t.me/s/${t.channel}`,
-              source: `@${t.channel}`,
-              offer_count: 1,
-              heat_score: dynamicHeat,
-              is_flash_error: drop >= 35,
-              is_new: ageHours < 12,
-              is_personal_match: personalHit,
-              badge: personalHit ? "⭐ SANA ÖZEL" : drop > 0 ? `-%${drop}` : "FIRSAT",
-            };
-          });
+          const tgItems = (tgRes.results || [])
+            .map((t) => {
+              const rawT = decodeHtmlEntities(t.title).replace(/[\uD800-\uDFFF]/g, "");
+              const cleanT = rawT
+                .replace(/https?:\/\/[^\s]+/gi, " ")
+                .split(/\n|Fiyat\s*:|Link\s*:|Satın Al|İndirim Kodu\s*:/i)[0]
+                .replace(/[\p{Emoji_Presentation}\p{Extended_Pictographic}]/gu, "")
+                .replace(/\s+/g, " ")
+                .trim();
+              const title = (cleanT.length >= 6 ? cleanT : rawT.replace(/https?:\/\/[^\s]+/gi, "").trim()).slice(0, 110);
+              const cat = /zara|nike|adidas|ayakkabı|kazak|ceket|tişört|giyim/i.test(title)
+                ? "fashion"
+                : /parfüm|sephora|gratis|krem|makyaj|kozmetik/i.test(title)
+                ? "cosmetics"
+                : /airfryer|dyson|kahve|süpürge|mutfak|blender/i.test(title)
+                ? "home"
+                : "tech";
+              // Eski fiyat ("1894₺ yerine 1499₺") veya açık yüzde varsa gerçek indirim oranı hesapla
+              const yerineM = rawT.match(/([0-9]{1,3}(?:\.[0-9]{3})+|[0-9]{2,6})\s*(?:₺|TL)\s*yerine\s*([0-9]{1,3}(?:\.[0-9]{3})+|[0-9]{2,6})\s*(?:₺|TL)/i);
+              let drop = 0;
+              if (yerineM) {
+                const oldP = Number(yerineM[1].replace(/\./g, ""));
+                const newP = Number(yerineM[2].replace(/\./g, ""));
+                if (oldP > newP && newP > 0) drop = Math.round(((oldP - newP) / oldP) * 100);
+              } else {
+                const pctM = rawT.match(/%\s*(\d{1,2})/);
+                if (pctM) drop = Number(pctM[1]);
+              }
+              const realPrice = extractBestDealPrice(rawT, t.price_try);
+              const ageHours = t.posted_at ? Math.max(0, (Date.now() - new Date(t.posted_at).getTime()) / 3600_000) : 24;
+              const recencyBonus = ageHours < 6 ? 18 : ageHours < 24 ? 10 : 0;
+              const personalHit = hasPersonalMatch(title);
+              const dynamicHeat = Math.min(99, Math.max(55, 60 + Math.min(30, drop) + recencyBonus + (personalHit ? 15 : 0)));
+              return {
+                id: `tg-${t.id}`,
+                title,
+                brand: t.channel_label || `@${t.channel}`,
+                category: cat,
+                price_try: realPrice,
+                drop_pct: drop,
+                image_url: t.image_url || "",
+                url: t.url || `https://t.me/s/${t.channel}`,
+                source: `@${t.channel}`,
+                offer_count: 0,
+                heat_score: dynamicHeat,
+                heat_reason: `Tazelik +${recencyBonus}${drop > 0 ? ` • İndirim %${drop}` : ""}${personalHit ? " • Sana Özel +15" : ""}`,
+                is_flash_error: drop >= 35,
+                is_new: ageHours < 12,
+                is_personal_match: personalHit,
+                badge: personalHit ? "⭐ SANA ÖZEL" : drop >= 5 ? `-%${drop}` : "",
+              };
+            })
+            .filter((x) => x.price_try > 0);
           const merged = [...tgItems, ...archItems]
             .filter((item) => {
               if (!item.title || isMuted(item.title)) return false;
@@ -1940,9 +2143,11 @@ export default {
 
       if (env.ASSETS) {
         if (path === "/app" || path === "/app/") {
-          return env.ASSETS.fetch(new Request(new URL("/", request.url), request));
+          const r = await env.ASSETS.fetch(new Request(new URL("/", request.url), request));
+          return withSecurityHeaders(r);
         }
-        return env.ASSETS.fetch(request);
+        const r = await env.ASSETS.fetch(request);
+        return withSecurityHeaders(r);
       }
       return new Response("Not Found", { status: 404 });
     } catch (err) {
@@ -1951,53 +2156,81 @@ export default {
   },
 
   async scheduled(event, env) {
-    // 0a. Hafta içi 08:30 TR (05:30 UTC) Sabah Gazetesi + ntfy manşeti (Workers Paid)
+    // 0a. Hafta içi 08:30 TR (05:30 UTC) Sabah Gazetesi + sessiz saat kuyruğu + ntfy/push manşeti
     if (event?.cron === "30 5 * * 1-5") {
+      try { await flushPendingNotifications(env.DB, env); } catch {}
       try {
         const users = (await env.DB.prepare("SELECT id, username, role FROM users").all()).results || [];
         for (const u of users) {
-          const brief = await generateMorningBrief(env, u, "muhabir");
-          await sendUserNtfy(env.DB, u.id, "🗞️ Hayye Sabah Gazetesi", brief.headline, ["newspaper"], "price_drop");
+          const brief = await generateMorningBrief(env, u);
+          await sendUserNtfy(env.DB, u.id, "🗞️ Hayye Sabah Gazetesi", brief.headline, ["newspaper"], "price_drop", env);
         }
       } catch {}
       return;
     }
-    // 0b. Hafta içi 18:30 TR (15:30 UTC) BIST akşam puanlaması + KAP/RSS haber & karne (Workers Paid)
+    // 0b. Hafta içi 18:30 TR (15:30 UTC) BIST akşam puanlaması + haber + temel + karne + ağırlık ayarı
     if (event?.cron === "30 15 * * 1-5") {
+      try { await fetchMarketRates(env.DB); } catch {}
       try { await refreshMarketNews(env); } catch {}
       try { await refreshIpoRunway(env.DB); } catch {}
-      try { await runMarketScoringBatch(env.DB, "1y", 42); } catch {}
+      try { await refreshFundamentals(env.DB); } catch {}
+      try { await runMarketScoringBatch(env.DB, "1y", 100); } catch {}
       try { await evaluateMatureOutcomes(env.DB); } catch {}
+      try { await maybeAutoTuneWeights(env.DB); } catch {}
       return;
     }
-    // 1. Telegram indirim kanallarını tazele
+    // 0c. Sessiz saatlerden çıkan bekleyen bildirimleri gönder (08:00 TR sonrası)
+    try { await flushPendingNotifications(env.DB, env); } catch {}
+    // 1. Kurları güncelle (V3: rates_cache) ve Telegram indirim kanallarını tazele
+    let usdRate = 51;
+    try {
+      const r = await fetchMarketRates(env.DB);
+      if (r?.usd_try > 0) usdRate = r.usd_try;
+    } catch {}
     try { await refreshTelegramChannels(env.DB); } catch {}
-    // 2. Workers Paid Toplu Paralel Fiyat Nöbeti (30 ürün tek seferde; açık siteler PC kapalıyken de Worker'da güncellenir!)
+    // 2. Workers Paid Toplu Paralel Fiyat Nöbeti (V1 alarmlar + V2 tekrarsız geçmiş + V11 duplike job önleme)
     try {
       const stale = (await env.DB
         .prepare("SELECT id, workspace_id, folder_id, title, primary_url FROM products WHERE primary_url LIKE 'http%' ORDER BY updated_at ASC LIMIT 30")
         .all()).results || [];
-      const nowIso = new Date().toISOString();
-      const rateRow = await env.DB.prepare("SELECT usd_try FROM rates_cache WHERE id = 1").first().catch(() => null);
-      const usdRate = Number(rateRow?.usd_try || 36);
+      const pendingRows = (await env.DB
+        .prepare("SELECT payload_json FROM scrape_jobs WHERE status IN ('pending','running') AND kind = 'refresh_product'")
+        .all()).results || [];
+      const pendingPids = new Set();
+      for (const pr of pendingRows) {
+        try {
+          const j = JSON.parse(pr.payload_json || "{}");
+          if (j.product_id) pendingPids.add(Number(j.product_id));
+        } catch {}
+      }
 
       await Promise.allSettled(
         stale.map(async (p) => {
           if (!isWafHost(p.primary_url)) {
             const l1 = await scrapeLayer1(p.primary_url).catch(() => null);
             if (l1?.ok && l1.price_try > 0) {
-              await env.DB.prepare(
-                "UPDATE offers SET price_try = ?1, updated_at = ?2 WHERE product_id = ?3 AND url = ?4"
-              ).bind(l1.price_try, nowIso, p.id, p.primary_url).run();
-              await env.DB.prepare(
-                "INSERT INTO price_history (product_id, ts, price_try, usd_rate, source) VALUES (?1,?2,?3,?4,'worker_paid')"
-              ).bind(p.id, nowIso, l1.price_try, usdRate).run();
-              await env.DB.prepare(
-                "UPDATE products SET last_scrape_status = 'ok', last_scrape_source = 'worker_paid', last_scrape_at = ?1, updated_at = ?1 WHERE id = ?2"
-              ).bind(nowIso, p.id).run();
+              await upsertProduct(
+                env.DB,
+                {
+                  workspace_id: p.workspace_id,
+                  folder_id: p.folder_id,
+                  title: l1.title || p.title,
+                  image_url: l1.image_url || "",
+                  primary_url: p.primary_url,
+                  store_name: l1.store_name || "",
+                  seller_name: l1.store_name || "",
+                  price_try: l1.price_try,
+                  usd_rate: usdRate,
+                  source: "worker_paid",
+                  scrape_status: "ok",
+                  scrape_source: "worker_paid",
+                },
+                env
+              );
               return;
             }
           }
+          if (pendingPids.has(Number(p.id))) return;
           const target = isWafHost(p.primary_url) ? "brave" : "pc";
           await enqueueJob(env.DB, "refresh_product", target, {
             product_id: p.id, workspace_id: p.workspace_id, folder_id: p.folder_id, url: p.primary_url, title: p.title,
@@ -2005,10 +2238,14 @@ export default {
         })
       );
     } catch {}
-    // 2b. Çoklu Şehir Sahne Taraması (tüm kayıtlı kullanıcıların seçtiği şehirler paralel güncellenir)
+    // 2b. Çoklu Şehir Sahne Taraması (V6: val sütunu + u:%:event_city)
     try {
-      const cityRows = (await env.DB.prepare("SELECT DISTINCT value FROM settings WHERE key = 'event_city'").all()).results || [];
-      const cities = Array.from(new Set(["İstanbul", ...cityRows.map((c) => String(c.value || "").trim()).filter(Boolean)])).slice(0, 6);
+      const cityRows = (
+        await env.DB
+          .prepare("SELECT DISTINCT val FROM settings WHERE key = 'event_city' OR key LIKE 'u:%:event_city'")
+          .all()
+      ).results || [];
+      const cities = Array.from(new Set(["İstanbul", ...cityRows.map((c) => String(c.val || "").trim()).filter(Boolean)])).slice(0, 6);
       await Promise.allSettled(cities.map((c) => scrapeCloudEvents(env.DB, c)));
     } catch {}
     // 3. Eski tamamlanmış scrape_jobs kayıtlarını temizle (D1 hızlı kalsın)
@@ -2016,12 +2253,12 @@ export default {
       const oldCut = new Date(Date.now() - 2 * 86400_000).toISOString();
       await env.DB.prepare("DELETE FROM scrape_jobs WHERE status IN ('done','failed') AND updated_at < ?1").bind(oldCut).run();
     } catch {}
-    // 4. Yarın abonelik ödemesi olan kullanıcılara kişisel ntfy hatırlatması (günde 1 kez)
-    try { await runDailySubscriptionNtfy(env.DB); } catch {}
-    // 4. Her ayın 1'inde gece 00:00–00:35 UTC arası geçen ayın Sepet Avı 100 TL şampiyonunu info@murasakimono.com'a raporla
+    // 4. Yarın abonelik ödemesi olan kullanıcılara kişisel ntfy + Web Push hatırlatması (günde 1 kez)
+    try { await runDailySubscriptionNtfy(env.DB, env); } catch {}
+    // 5. Her ayın 1'inde gece 00:00–00:35 UTC arası geçen ayın Sepet Avı 100 TL şampiyonunu info@murasakimono.com'a raporla
     const now = new Date();
     if (now.getUTCDate() === 1 && now.getUTCHours() === 0 && now.getUTCMinutes() < 35) {
-      try { await sendMonthlyWinnerReport(env.DB, sendAlerts); } catch {}
+      try { await sendMonthlyWinnerReport(env.DB, sendAlerts, null, env); } catch {}
     }
   },
 };
