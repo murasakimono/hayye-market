@@ -168,22 +168,33 @@ async function inspectActiveTab() {
   });
 }
 
-async function initAuthControls() {
-  const st = await chrome.storage.local.get(['hayye_worker_key', 'hayye_auth_token']).catch(() => ({}));
-  const wkEl = document.getElementById('workerKeyInput');
-  if (wkEl && st?.hayye_worker_key) wkEl.value = st.hayye_worker_key;
-  if (!st?.hayye_auth_token && !st?.hayye_worker_key) {
-    const card = document.getElementById('authCard');
-    if (card) card.open = true;
+async function renderAuthState() {
+  const st = await chrome.storage.local.get(['hayye_auth_token', 'hayye_auth_user']).catch(() => ({}));
+  const logged = document.getElementById('authLogged');
+  const form = document.getElementById('authForm');
+  const who = document.getElementById('authWho');
+  if (st?.hayye_auth_token) {
+    if (logged) logged.style.display = 'flex';
+    if (form) form.style.display = 'none';
+    if (who) who.textContent = `✓ Bağlı (${st.hayye_auth_user || 'Hesap aktif'})`;
+  } else {
+    if (logged) logged.style.display = 'none';
+    if (form) form.style.display = 'flex';
   }
+}
+
+async function initAuthControls() {
+  await renderAuthState();
+  chrome.runtime.sendMessage({ type: 'HAYYE_WAKE' }, () => { void chrome.runtime.lastError; });
+
   const loginBtn = document.getElementById('loginBtn');
   if (loginBtn) {
     loginBtn.onclick = async () => {
-      const msg = document.getElementById('msg');
+      const am = document.getElementById('authMsg');
       const username = (document.getElementById('loginUser')?.value || '').trim();
       const password = document.getElementById('loginPass')?.value || '';
-      if (!username || !password) { msg.textContent = 'Kullanıcı adı ve şifre gir.'; return; }
-      msg.textContent = 'Giriş yapılıyor...';
+      if (!username || !password) { if (am) am.textContent = 'Kullanıcı adı ve şifre gir.'; return; }
+      if (am) { am.style.color = 'var(--muted)'; am.textContent = 'Giriş yapılıyor...'; }
       try {
         const r = await fetch(`${CLOUD}/api/auth/login`, {
           method: 'POST',
@@ -191,21 +202,27 @@ async function initAuthControls() {
           body: JSON.stringify({ username, password }),
         });
         const j = await r.json();
-        if (!r.ok || !j.token) { msg.textContent = j.error || 'Giriş başarısız.'; return; }
-        await chrome.storage.local.set({ hayye_auth_token: j.token });
-        msg.textContent = `Giriş yapıldı: ${j.user?.display_name || username} ✓`;
+        if (!r.ok || !j.token) {
+          if (am) { am.style.color = '#fb7185'; am.textContent = j.error || 'Kullanıcı adı veya şifre hatalı.'; }
+          return;
+        }
+        const label = j.user?.display_name || username;
+        await chrome.storage.local.set({ hayye_auth_token: j.token, hayye_auth_user: label });
+        if (am) { am.style.color = 'var(--acc)'; am.textContent = `Giriş yapıldı: ${label} ✓`; }
+        await renderAuthState();
         syncThemeAndWatchlist();
+        chrome.runtime.sendMessage({ type: 'HAYYE_WAKE' }, () => { void chrome.runtime.lastError; });
       } catch {
-        msg.textContent = 'Sunucuya erişilemedi.';
+        if (am) { am.style.color = '#fb7185'; am.textContent = 'Sunucuya erişilemedi.'; }
       }
     };
   }
-  const saveKeyBtn = document.getElementById('saveKeyBtn');
-  if (saveKeyBtn) {
-    saveKeyBtn.onclick = async () => {
-      const val = (document.getElementById('workerKeyInput')?.value || '').trim();
-      await chrome.storage.local.set({ hayye_worker_key: val });
-      document.getElementById('msg').textContent = val ? 'Worker anahtarı kaydedildi ✓' : 'Worker anahtarı temizlendi.';
+  const logoutBtn = document.getElementById('logoutBtn');
+  if (logoutBtn) {
+    logoutBtn.onclick = async () => {
+      await chrome.storage.local.remove(['hayye_auth_token', 'hayye_auth_user']);
+      await renderAuthState();
+      syncThemeAndWatchlist();
     };
   }
 }

@@ -46,17 +46,19 @@
     <div style="font-size:11px;font-weight:700;color:var(--muted);margin-bottom:6px">SON TAKİP EDİLENLER</div>
     <div id="watch">Yükleniyor...</div>
   </div>
-  <details class="card" id="authCard">
-    <summary style="font-size:11px;font-weight:700;color:var(--muted);cursor:pointer">🔐 Hesap Girişi &amp; Worker Anahtarı</summary>
-    <div style="margin-top:8px;display:flex;flex-direction:column;gap:6px">
+  <div class="card" id="authBox">
+    <div id="authLogged" style="display:none;align-items:center;justify-content:space-between;gap:8px">
+      <span id="authWho" style="font-size:12px;font-weight:600;color:var(--acc)">✓ Bağlı</span>
+      <button id="logoutBtn" class="pill" type="button" style="cursor:pointer;background:transparent">Çıkış</button>
+    </div>
+    <div id="authForm" style="display:flex;flex-direction:column;gap:6px">
+      <div style="font-size:11px;font-weight:700;color:var(--muted)">🔐 Hayye Market Hesabınla Bağlan</div>
       <input id="loginUser" type="text" placeholder="Kullanıcı adı" />
       <input id="loginPass" type="password" placeholder="Şifre" />
       <button id="loginBtn" class="btn" type="button">Giriş Yap</button>
-      <label class="lbl" style="margin-top:8px">Worker Anahtarı (%LOCALAPPDATA%\HayyeMarket\worker_key.txt)</label>
-      <input id="workerKeyInput" type="password" placeholder="hk_..." />
-      <button id="saveKeyBtn" class="btn-sec" type="button">Worker Anahtarını Kaydet</button>
+      <div id="authMsg" style="font-size:11px;color:var(--muted);min-height:14px"></div>
     </div>
-  </details>
+  </div>
   <script src="sidepanel.js"></script>
 </body>
 </html>

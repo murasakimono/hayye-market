@@ -28,10 +28,26 @@ function isBlockedUrl(urlStr) {
   }
 }
 
-async function getWorkerHeaders() {
+async function ensureWorkerKey() {
   try {
     const st = await chrome.storage.local.get(["hayye_worker_key"]);
-    const key = String(st?.hayye_worker_key || "").trim();
+    const existing = String(st?.hayye_worker_key || "").trim();
+    if (existing) return existing;
+    const r = await fetch("http://127.0.0.1:47821/local-worker-key");
+    if (r.ok) {
+      const j = await r.json();
+      if (j?.key) {
+        await chrome.storage.local.set({ hayye_worker_key: j.key });
+        return String(j.key).trim();
+      }
+    }
+  } catch {}
+  return "";
+}
+
+async function getWorkerHeaders() {
+  try {
+    const key = await ensureWorkerKey();
     return key ? { "Content-Type": "application/json", "X-Worker-Key": key } : { "Content-Type": "application/json" };
   } catch {
     return { "Content-Type": "application/json" };
@@ -44,6 +60,11 @@ chrome.sidePanel
 
 // Sayfa içi "Kaydet" butonundan doğrudan Bulut D1'e kayıt (Tek Doğruluk Kaynağı)
 chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
+  if (msg?.type === "HAYYE_WAKE") {
+    lastHeartbeat = 0;
+    tick().then(() => sendResponse({ ok: true })).catch(() => sendResponse({ ok: false }));
+    return true;
+  }
   if (msg?.type === "HAYYE_SAVE_CLOUD" && msg.product) {
     (async () => {
       try {
@@ -97,7 +118,7 @@ async function sendHeartbeat() {
     await fetch(`${CLOUD_API}/api/heartbeat`, {
       method: "POST",
       headers,
-      body: JSON.stringify({ worker_id: "brave", meta: { version: "7.2.0" } }),
+      body: JSON.stringify({ worker_id: "brave", meta: { version: "7.4.1" } }),
     });
   } catch {}
 }
