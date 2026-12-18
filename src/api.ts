@@ -523,4 +523,9 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ image_base64, gemini_key }),
     }),
+
+  getStoreHealth: () =>
+    httpJson<{ host: string; total: number; ok: number; waiting: number; health_pct: number; last_at: string; last_source: string }[]>(
+      '/api/store-health'
+    ),
 };

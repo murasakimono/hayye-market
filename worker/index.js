@@ -11,24 +11,41 @@ import {
 } from "./extras.js";
 import { handleV6Routes, scrapeCloudEvents, sendUserNtfy, runDailySubscriptionNtfy } from "./v6.js";
 
-const VERSION = "7.3.1";
+const VERSION = "7.4.0";
 
-const loginAttempts = new Map();
-function checkLoginRateLimit(ip) {
-  const now = Date.now();
-  const rec = loginAttempts.get(ip) || { count: 0, resetAt: now + 300_000 };
-  if (now > rec.resetAt) {
-    rec.count = 0;
-    rec.resetAt = now + 300_000;
+// #2.3 D1 tabanlı başarısız giriş deneme sınırı (sadece yanlış şifre sayılır, doğru girişte sıfırlanır)
+async function isLoginBlocked(db, ip) {
+  try {
+    const now = Date.now();
+    const row = await db.prepare("SELECT fail_count, reset_at FROM login_rate_limits WHERE ip = ?1").bind(ip).first();
+    if (!row || now > Number(row.reset_at)) return false;
+    return Number(row.fail_count || 0) >= 10;
+  } catch {
+    return false;
   }
-  rec.count++;
-  loginAttempts.set(ip, rec);
-  return rec.count <= 15;
 }
 
+async function recordLoginFailure(db, ip) {
+  try {
+    const now = Date.now();
+    const resetAt = now + 600_000;
+    const row = await db.prepare("SELECT fail_count, reset_at FROM login_rate_limits WHERE ip = ?1").bind(ip).first();
+    if (!row || now > Number(row.reset_at)) {
+      await db.prepare("INSERT OR REPLACE INTO login_rate_limits (ip, fail_count, reset_at) VALUES (?1, 1, ?2)").bind(ip, resetAt).run();
+    } else {
+      await db.prepare("UPDATE login_rate_limits SET fail_count = fail_count + 1 WHERE ip = ?1").bind(ip).run();
+    }
+  } catch {}
+}
+
+async function clearLoginFailures(db, ip) {
+  try { await db.prepare("DELETE FROM login_rate_limits WHERE ip = ?1").bind(ip).run(); } catch {}
+}
+
+// #2.2 Fail-closed: WORKER_API_KEY tanımlı değilse her zaman reddet
 function isWorkerAuthorized(request, env) {
   const secret = String(env.WORKER_API_KEY || "").trim();
-  if (!secret) return true;
+  if (!secret) return false;
   const given = String(request.headers.get("X-Worker-Key") || "").trim();
   return given === secret;
 }
@@ -47,11 +64,20 @@ function decodeHtmlEntities(s) {
 
 function extractBestDealPrice(text, fallbackPrice = 0) {
   const s = String(text || "");
-  // "1894₺ yerine 1499₺" gibi kalıplarda 'yerine' SONRASINDAKİ indirimli fiyatı al!
-  const afterYerine = s.match(/yerine[^\d]{0,18}(\d{1,3}(?:\.\d{3})+|\d{2,6})(?:[.,]\d{1,2})?\s*(?:₺|TL)/i);
-  if (afterYerine) {
-    const v = Number(afterYerine[1].replace(/\./g, ""));
-    if (v >= 20 && v <= 500000) return v;
+  // "1894₺ yerine 1499₺", "kodu uygulandığında 351₺", "sepette 1.499₺" kalıplarında indirimli fiyatı al
+  const patterns = [
+    /(?:yerine|uygulandığında|uygulandiginda|sepette|düştü|dustu|sadece)[^\d]{0,20}(\d{1,3}(?:\.\d{3})+|\d{2,6})(?:[.,]\d{1,2})?\s*(?:₺|TL)/i,
+  ];
+  for (const re of patterns) {
+    const m = s.match(re);
+    if (m) {
+      const v = Number(m[1].replace(/\./g, ""));
+      if (v >= 20 && v <= 500000) return v;
+    }
+  }
+  // Yalnızca "2.000 TL indirim kodu / kupon" geçen duyuruda kupon tutarını ürün fiyatı sanma
+  if (/\b(?:indirim\s+kodu|kupon|alt\s+limit|üzeri\s+\d+)\b/i.test(s) && !/yerine|sepette/i.test(s)) {
+    return 0;
   }
   return Number(fallbackPrice || 0);
 }
@@ -214,18 +240,33 @@ async function fetchMarketRates() {
     }
   } catch {}
 
-  // 2. Primary Gold (PAXG = 1 troy ons fiziksel altın, Binance public API Cloudflare'ı engellemez)
-  try {
-    const gr = await fetch("https://api.binance.com/api/v3/ticker/price?symbol=PAXGUSDT");
-    if (gr.ok && usd > 20) {
-      const gj = await gr.json();
-      const ozUsd = Number(gj?.price || 0);
-      if (ozUsd > 1500) {
-        goldGram = (ozUsd / 31.1034768) * usd;
-        live = true;
+  // 2. Primary Gold (gold-api.com XAU spot — Cloudflare geo-block yok + Binance PAXG yedek)
+  if (usd > 20) {
+    try {
+      const gr = await fetch("https://api.gold-api.com/price/XAU");
+      if (gr.ok) {
+        const gj = await gr.json();
+        const ozUsd = Number(gj?.price || 0);
+        if (ozUsd > 1500) {
+          goldGram = (ozUsd / 31.1034768) * usd;
+          live = true;
+        }
       }
+    } catch {}
+    if (!goldGram) {
+      try {
+        const gr = await fetch("https://api.binance.com/api/v3/ticker/price?symbol=PAXGUSDT");
+        if (gr.ok) {
+          const gj = await gr.json();
+          const ozUsd = Number(gj?.price || 0);
+          if (ozUsd > 1500) {
+            goldGram = (ozUsd / 31.1034768) * usd;
+            live = true;
+          }
+        }
+      } catch {}
     }
-  } catch {}
+  }
 
   // 3. Secondary fallback: truncgil
   if (!usd || !goldGram) {
@@ -470,7 +511,7 @@ async function waitForJob(db, jobId, timeoutMs = 8000) {
       try { parsed = JSON.parse(row.result_json || "{}"); } catch {}
       return { status: row.status, result: parsed, error: row.error || "" };
     }
-    await new Promise((r) => setTimeout(r, 450));
+    await new Promise((r) => setTimeout(r, 1500));
   }
   return { status: "timeout", result: null, error: "Zaman aşımı" };
 }
@@ -750,19 +791,23 @@ function cleanStoreName(raw, urlStr = "") {
 async function resolveAutoFolderId(db, workspaceId, folderId, title, urlStr) {
   if (folderId && folderId !== 1) return folderId;
   const hay = `${title || ""} ${urlStr || ""}`.toLowerCase();
-  let targetName = "";
+  let targetKeywords = [];
   if (/kazak|tişört|sweat|hoodie|ceket|mont|pantolon|jean|elbise|ayakkabı|sneaker|zara|bershka|stradivarius|pullandbear|weswear|mango|h&m|nike|adidas|mavi/.test(hay)) {
-    targetName = "Giyim";
+    targetKeywords = ["giyim", "inditex", "moda"];
   } else if (/parfüm|sephora|gratis|watsons|krem|serum|makyaj|ruj|rimel|şampuan|kozmetik/.test(hay)) {
-    targetName = "Kozmetik";
+    targetKeywords = ["kozmetik", "bakım"];
   } else if (/rtx|laptop|macbook|iphone|airpods|kulaklık|ssd|monitör|klavye|mouse|tablet|ipad|ps5|vatan|itopya|gaming/.test(hay)) {
-    targetName = "Teknoloji";
+    targetKeywords = ["teknoloji", "pc"];
   } else if (/dyson|airfryer|kahve|blender|tost|süpürge|mutfak|ninja|philips|karaca/.test(hay)) {
-    targetName = "Ev";
+    targetKeywords = ["mutfak", "çeyiz", "ev"];
   }
-  if (!targetName) return folderId || 1;
-  const rows = (await db.prepare("SELECT id, name FROM folders WHERE workspace_id = ?1 OR workspace_id = 1").bind(workspaceId).all()).results || [];
-  const hit = rows.find((f) => String(f.name || "").toLowerCase().includes(targetName.toLowerCase()));
+  if (targetKeywords.length === 0) return folderId || 1;
+  // #2.7 Yalnızca kullanıcının kendi workspace klasörlerine bak (workspace sızıntısı yok!)
+  const rows = (await db.prepare("SELECT id, name FROM folders WHERE workspace_id = ?1").bind(workspaceId).all()).results || [];
+  const hit = rows.find((f) => {
+    const low = String(f.name || "").toLowerCase();
+    return targetKeywords.some((kw) => low.includes(kw));
+  });
   return hit ? Number(hit.id) : folderId || 1;
 }
 
@@ -931,16 +976,18 @@ export default {
 
       if (method === "POST" && path === "/api/auth/login") {
         const ip = request.headers.get("CF-Connecting-IP") || "local";
-        if (!checkLoginRateLimit(ip)) {
-          return json({ error: "Çok fazla başarısız deneme. 5 dakika sonra tekrar dene." }, 429);
+        if (await isLoginBlocked(env.DB, ip)) {
+          return json({ error: "Çok fazla başarısız deneme. 10 dakika sonra tekrar dene." }, 429);
         }
         const b = await request.json();
         const username = String(b.username || "").trim().toLowerCase();
         const password = String(b.password || "");
         const u = await env.DB.prepare("SELECT * FROM users WHERE username = ?1").bind(username).first();
         if (!u || !(await verifyPassword(password, u.password_hash))) {
+          await recordLoginFailure(env.DB, ip);
           return json({ error: "Kullanıcı adı veya şifre hatalı." }, 401);
         }
+        await clearLoginFailures(env.DB, ip);
         const token = randomToken();
         const now = new Date().toISOString();
         const exp = new Date(Date.now() + 30 * 24 * 3600 * 1000).toISOString();
@@ -1544,6 +1591,9 @@ export default {
             const pctM = title.match(/%\s*(\d{1,2})/);
             const drop = pctM ? Number(pctM[1]) : 0;
             const realPrice = extractBestDealPrice(title, t.price_try);
+            const ageHours = t.posted_at ? Math.max(0, (Date.now() - new Date(t.posted_at).getTime()) / 3600_000) : 24;
+            const recencyBonus = ageHours < 6 ? 18 : ageHours < 24 ? 10 : 0;
+            const dynamicHeat = Math.min(99, Math.max(55, 60 + Math.min(30, drop) + recencyBonus));
             return {
               id: `tg-${t.id}`,
               title: title.slice(0, 110),
@@ -1555,9 +1605,9 @@ export default {
               url: t.url || `https://t.me/s/${t.channel}`,
               source: `@${t.channel}`,
               offer_count: 1,
-              heat_score: drop >= 30 ? 92 : 78,
+              heat_score: dynamicHeat,
               is_flash_error: drop >= 35,
-              is_new: true,
+              is_new: ageHours < 12,
               badge: drop > 0 ? `-%${drop}` : "FIRSAT",
             };
           });
@@ -1581,7 +1631,7 @@ export default {
             env.DB.prepare("SELECT * FROM user_event_votes WHERE workspace_id = ?1").bind(voteWs).all(),
             loadSettings(env.DB, activeUser.id),
           ]);
-          const radarList = String(st?.artist_radar || "")
+          const radarList = String(st?.event_radar_artists || "")
             .split(",")
             .map((x) => x.trim().toLowerCase())
             .filter((x) => x.length >= 2);

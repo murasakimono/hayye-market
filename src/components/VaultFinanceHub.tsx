@@ -120,7 +120,7 @@ export const VaultFinanceHub: React.FC<Props> = ({ onToast }) => {
                   Canlı Piyasa (Altın • Gümüş • Döviz • Kripto)
                 </h3>
                 <p className="text-[11px]" style={{ color: 'var(--muted)' }}>
-                  Son güncelleme: {port?.updated_at || 'Yükleniyor...'}
+                  Spot piyasa (Kapalıçarşı’dan %1–3 farklı olabilir) • Son: {port?.updated_at ? String(port.updated_at).slice(0, 16).replace('T', ' ') : 'Yükleniyor...'}
                 </p>
               </div>
               <button

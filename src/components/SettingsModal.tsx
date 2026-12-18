@@ -57,12 +57,14 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     event_blacklist: '',
   });
   const [health, setHealth] = useState<HealthStatus | null>(null);
+  const [storeHealth, setStoreHealth] = useState<{ host: string; total: number; ok: number; waiting: number; health_pct: number; last_at: string; last_source: string }[]>([]);
   const [testing, setTesting] = useState(false);
 
   useEffect(() => {
     api.getAlertSettings().then(setSettings).catch(() => {});
     if (isAdmin) {
       api.getHealthStatus().then(setHealth).catch(() => {});
+      api.getStoreHealth().then(setStoreHealth).catch(() => {});
     }
   }, [isAdmin]);
 
@@ -252,6 +254,40 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               />
             </label>
           </div>
+
+          {/* Notification Channels */}
+          {isAdmin && storeHealth.length > 0 && (
+            <div className="space-y-2 pt-3" style={{ borderTop: '1px solid var(--border)' }}>
+              <div className="text-xs font-semibold flex items-center gap-1.5" style={{ color: 'var(--accent)' }}>
+                <Server className="w-3.5 h-3.5" /> Mağaza Tarama Sağlığı ({storeHealth.length} mağaza)
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                {storeHealth.map((s) => (
+                  <div
+                    key={s.host}
+                    className="p-2.5 rounded-xl flex items-center justify-between gap-2 text-[11px]"
+                    style={{ background: 'var(--surface-2)', border: '1px solid var(--border)' }}
+                  >
+                    <div className="min-w-0">
+                      <div className="font-semibold truncate">{s.host}</div>
+                      <div className="text-[10px]" style={{ color: 'var(--muted)' }}>
+                        {s.ok}/{s.total} ok • {s.last_source || 'bulut'}
+                      </div>
+                    </div>
+                    <span
+                      className="px-2 py-0.5 rounded-full font-mono-num text-[10px] font-bold shrink-0"
+                      style={{
+                        background: s.health_pct >= 80 ? 'rgba(16,185,129,0.2)' : 'rgba(245,158,11,0.2)',
+                        color: s.health_pct >= 80 ? '#6EE7B7' : '#FCD34D',
+                      }}
+                    >
+                      %{s.health_pct}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
 
           {/* Notification Channels */}
           <div className="space-y-2.5 pt-3" style={{ borderTop: '1px solid var(--border)' }}>

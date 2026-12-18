@@ -520,7 +520,7 @@ pub fn spawn_bridge_server() {
                 let query_str = path_split.next().unwrap_or("");
 
                 if method == "GET" && path == "/api/events" {
-                    let hdr = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-cache\r\nConnection: keep-alive\r\nAccess-Control-Allow-Origin: *\r\n\r\n";
+                    let hdr = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-cache\r\nConnection: keep-alive\r\nAccess-Control-Allow-Origin: https://hayyemarket.com\r\n\r\n";
                     if stream.write_all(hdr.as_bytes()).await.is_err() {
                         return;
                     }
@@ -553,7 +553,7 @@ pub fn spawn_bridge_server() {
 
                 if method == "GET" && (path == "/icon.png" || path == "/icon.svg") {
                     let header = format!(
-                        "HTTP/1.1 200 OK\r\nContent-Type: image/png\r\nCache-Control: public, max-age=86400\r\nAccess-Control-Allow-Origin: *\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                        "HTTP/1.1 200 OK\r\nContent-Type: image/png\r\nCache-Control: public, max-age=86400\r\nAccess-Control-Allow-Origin: https://hayyemarket.com\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
                         ICON_PNG.len()
                     );
                     let _ = stream.write_all(header.as_bytes()).await;
@@ -570,7 +570,7 @@ pub fn spawn_bridge_server() {
                 } else if method == "GET" && path == "/manifest.webmanifest" {
                     ("200 OK", "application/manifest+json", MANIFEST_JSON.to_string())
                 } else if method == "GET" && path == "/ping" {
-                    ("200 OK", "application/json", r#"{"ok":true,"app":"Hayye Market","version":"7.3.0"}"#.to_string())
+                    ("200 OK", "application/json", r#"{"ok":true,"app":"Hayye Market","version":"7.4.0"}"#.to_string())
                 } else if method == "POST" && path == "/api/webview-scan-empty" {
                     if let Ok(v) = serde_json::from_str::<serde_json::Value>(body_str) {
                         let sid = v["site_id"].as_str().unwrap_or("");

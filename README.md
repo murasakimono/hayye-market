@@ -3,7 +3,7 @@
   <h1>HAYYE MARKET</h1>
   <p><strong>Türkiye'nin Evrensel Fiyat, Stok, Moda/Kozmetik, 2. El &amp; Keşfet İstihbarat İşletim Sistemi</strong></p>
   <p>
-    <img src="https://img.shields.io/badge/version-7.3.0-10B981?style=for-the-badge" alt="Version 7.3.0" />
+    <img src="https://img.shields.io/badge/version-7.4.0-10B981?style=for-the-badge" alt="Version 7.4.0" />
     <img src="https://img.shields.io/badge/Cloudflare%20Workers%20%2B%20D1-F38020?style=for-the-badge&logo=cloudflare&logoColor=white" alt="Cloudflare Workers + D1" />
     <img src="https://img.shields.io/badge/Tauri%20v2%20%2B%20Rust-080A0D?style=for-the-badge&logo=rust&logoColor=white" alt="Tauri v2 + Rust" />
     <img src="https://img.shields.io/badge/iOS%20%26%20iPadOS%20PWA-11141A?style=for-the-badge&logo=apple&logoColor=white" alt="iOS PWA" />
@@ -57,16 +57,16 @@ flowchart LR
 ## Kurulum
 
 ### 1. Windows Masaüstü Uygulaması
-[Releases](https://github.com/murasakimono/hayye-market/releases/latest) sayfasından **`Hayye Market_4.3.0_x64-setup.exe`** dosyasını indirip kur.
+[Releases](https://github.com/murasakimono/hayye-market/releases/latest) sayfasından güncel **`Hayye Market_7.4.0_x64-setup.exe`** dosyasını indirip kur.
 
-### 2. 65+ Mağazalı Brave / Chromium Yan Panel Eklentisi
+### 2. Brave / Chromium Aktif Kazıyıcı & Yan Panel Eklentisi
 1. `brave://extensions` (veya `chrome://extensions`) adresini aç ve **Geliştirici modu**nu etkinleştir.
 2. **Paketlenmemiş öğe yükle** diyerek [`extension/`](./extension) klasörünü seç.
-3. Eklenti ikonuna bastığında sağdan kalıcı **Hayye Market Yan Paneli** açılır; destek listesinde olmayan siteler için **🎯 Görsel Fiyat Seçici (Visual Selector)** kullanabilirsin.
+3. Yan panelden **🔐 Hesap Girişi & Worker Anahtarı** ile giriş yap; destek listesinde olmayan siteler için **🎯 Görsel Fiyat Seçici (Visual Selector)** kullanabilirsin.
 
-### 3. iPhone & iPad Uygulaması (App Store Gerektirmez)
-- **Ev Wi-Fi:** Uygulama → Ayarlar içindeki Ev Wi-Fi adresini (`http://<PC-IP>:47821/app`) Safari'de aç → **Paylaş → Ana Ekrana Ekle**.
-- **Ev Dışı Sabit Erişim (5G):** Ayarlar'a kendi Cloudflare Worker ([`cloudflare-worker/worker.js`](./cloudflare-worker/worker.js)) veya Zero Trust Tunnel bilgini bir kez gir; uygulama açıldığında tünel otomatik bağlanır.
+### 3. iPhone & iPad Uygulaması (5G / Wi-Fi — App Store Gerektirmez)
+- Safari’de **`https://hayyemarket.com`** adresini aç → davet kodunla giriş yap → **Paylaş (↑) → Ana Ekrana Ekle**.
+- **Anlık Bildirim (`ntfy`):** Uygulama içindeki **? Rehber** menüsünden sana özel gizli `ntfy` konunu kopyalayıp telefonda tek tıkla test edebilirsin.
 
 ---
 

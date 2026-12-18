@@ -268,18 +268,34 @@ export async function handleV6Routes(request, env, path, method, user, json) {
     const items = res.results || [];
     const todayDay = new Date().getDate();
     let monthlyTotal = 0;
-    const enriched = items.map((s) => {
+    const enriched = [];
+    for (const s of items) {
       const amt = Number(s.amount_try || 0);
       const monthly = s.billing_cycle === "yearly" ? amt / 12 : s.billing_cycle === "quarterly" ? amt / 3 : amt;
       monthlyTotal += monthly;
       let daysLeft = Number(s.billing_day || 1) - todayDay;
       if (daysLeft < 0) daysLeft += 30;
-      if (s.renewal_date && /^\d{4}-\d{2}-\d{2}$/.test(s.renewal_date)) {
-        const diffMs = new Date(`${s.renewal_date}T00:00:00Z`).getTime() - Date.now();
-        daysLeft = Math.max(0, Math.ceil(diffMs / 86400000));
+      let renDate = String(s.renewal_date || "");
+      // #2.4 Yenileme tarihi geçmişse periyodu kadar otomatik ileri sar ve D1'de güncelle
+      if (renDate && /^\d{4}-\d{2}-\d{2}$/.test(renDate)) {
+        let dt = new Date(`${renDate}T00:00:00Z`);
+        let rolled = false;
+        let guard = 0;
+        while (dt.getTime() < Date.now() - 86400_000 && guard < 24) {
+          if (s.billing_cycle === "yearly") dt.setUTCFullYear(dt.getUTCFullYear() + 1);
+          else if (s.billing_cycle === "quarterly") dt.setUTCMonth(dt.getUTCMonth() + 3);
+          else dt.setUTCMonth(dt.getUTCMonth() + 1);
+          rolled = true;
+          guard++;
+        }
+        if (rolled) {
+          renDate = dt.toISOString().slice(0, 10);
+          await env.DB.prepare("UPDATE subscriptions SET renewal_date = ?1 WHERE id = ?2").bind(renDate, s.id).run();
+        }
+        daysLeft = Math.max(0, Math.ceil((dt.getTime() - Date.now()) / 86400_000));
       }
-      return { ...s, monthly_try: monthly, days_left: daysLeft };
-    });
+      enriched.push({ ...s, renewal_date: renDate, monthly_try: monthly, days_left: daysLeft });
+    }
     return json({
       items: enriched,
       monthly_total_try: monthlyTotal,
@@ -658,6 +674,33 @@ export async function handleV6Routes(request, env, path, method, user, json) {
     } catch (e) {
       return json({ error: String(e) }, 502);
     }
+  }
+
+  // 14. Mağaza Sağlık Paneli (sadece admin — hangi mağaza/katman ne kadar sağlıklı taranıyor)
+  if (path === "/api/store-health" && method === "GET") {
+    if (user.role !== "admin") return json({ error: "admin_only" }, 403);
+    const rows = (await env.DB.prepare(
+      "SELECT primary_url, last_scrape_status, last_scrape_source, last_scrape_at FROM products WHERE primary_url LIKE 'http%'"
+    ).all()).results || [];
+    const byHost = new Map();
+    for (const r of rows) {
+      let host = "Diğer";
+      try { host = new URL(r.primary_url).hostname.replace(/^www\./, ""); } catch {}
+      const cur = byHost.get(host) || { host, total: 0, ok: 0, waiting: 0, last_at: "", last_source: "" };
+      cur.total++;
+      if (!r.last_scrape_status || r.last_scrape_status === "ok") cur.ok++;
+      else cur.waiting++;
+      if (r.last_scrape_at && r.last_scrape_at > cur.last_at) {
+        cur.last_at = r.last_scrape_at;
+        cur.last_source = r.last_scrape_source || "";
+      }
+      byHost.set(host, cur);
+    }
+    const list = Array.from(byHost.values()).map((x) => ({
+      ...x,
+      health_pct: x.total > 0 ? Math.round((x.ok / x.total) * 100) : 100,
+    })).sort((a, b) => b.total - a.total);
+    return json(list);
   }
 
   return null;

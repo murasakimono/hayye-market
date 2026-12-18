@@ -2,6 +2,15 @@ const BRIDGE = 'http://127.0.0.1:47821';
 let pageProduct = null;
 const selectedSizes = new Set();
 
+function esc(s) {
+  return String(s || '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
 async function init() {
   const conn = document.getElementById('conn');
   try {
@@ -26,12 +35,12 @@ async function init() {
     const sizesHtml = (pageProduct.sizes || [])
       .map(
         (s) =>
-          `<button class="sz ${s.in_stock ? '' : 'out'}" data-sz="${s.size}">${s.size}</button>`
+          `<button class="sz ${s.in_stock ? '' : 'out'}" data-sz="${esc(s.size)}">${esc(s.size)}</button>`
       )
       .join('');
 
     box.innerHTML = `
-      <div class="title">${pageProduct.title}</div>
+      <div class="title">${esc(pageProduct.title)}</div>
       <div class="price">${pageProduct.price_try > 0 ? Math.round(pageProduct.price_try).toLocaleString('tr-TR') + ' ₺' : 'Fiyat algılanmadı'}</div>
       ${sizesHtml ? `<span class="lbl">Alarm Kurulacak Bedenler (tıkla):</span><div class="sizes">${sizesHtml}</div>` : ''}
       <label class="lbl">Hedef Fiyat Alarmı (₺, opsiyonel)</label>
@@ -62,16 +71,13 @@ async function init() {
       const msg = document.getElementById('msg');
       msg.textContent = 'Kaydediliyor...';
       try {
-        const r = await fetch(`${BRIDGE}/ingest/product`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(payload),
+        const r = await new Promise((resolve) => {
+          chrome.runtime.sendMessage({ type: 'HAYYE_SAVE_CLOUD', product: payload }, (res) => resolve(res || {}));
         });
-        const d = await r.json();
-        msg.textContent = d.ok ? '✓ Beden & alarmla Hayye Market’e kaydedildi!' : d.error || 'Hata';
+        msg.textContent = r.ok ? '✓ Buluta (D1) kaydedildi!' : (r.error || 'Yan panelden giriş yapın');
       } catch {
         msg.style.color = '#F43F5E';
-        msg.textContent = 'Hayye Market masaüstü uygulaması açık değil.';
+        msg.textContent = 'Bulut bağlantısı kurulamadı.';
       }
     };
   });
