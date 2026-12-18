@@ -3,7 +3,7 @@
 export const DEFAULT_BOUTIQUES = [
   // Streetwear / Boxy / TR Indie
   { name: "Weswear", url: "https://weswearshop.com/", category: "Streetwear", platform: "ikas" },
-  { name: "Red Grow", url: "https://red-grow.com/", category: "Streetwear", platform: "Özel" },
+  { name: "Red Grow", url: "https://red-grow.com/", category: "Streetwear", platform: "Ticimax" },
   { name: "Void TR", url: "https://voidtr.com/", category: "Streetwear", platform: "ikas" },
   { name: "Hype TR", url: "https://hypetr.com/", category: "Streetwear", platform: "ikas" },
   { name: "212 Atelier", url: "https://212atelier.co/", category: "Streetwear", platform: "ikas" },

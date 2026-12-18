@@ -24,6 +24,7 @@ export const UnifiedHub: React.FC<Props> = ({ folders, onClose, onToast, initial
   const [raAsset, setRaAsset] = useState<'GOLD' | 'USD' | 'EUR'>('GOLD');
   const [raDir, setRaDir] = useState<'below' | 'above'>('below');
   const [raThresh, setRaThresh] = useState('');
+  const [evds, setEvds] = useState<{ live: boolean; tufe_yoy_pct: number; monthly_pct: number; period: string } | null>(null);
   const [shortcut, setShortcut] = useState<{ api_key: string; endpoint: string } | null>(null);
   const [loading, setLoading] = useState(false);
 
@@ -44,9 +45,14 @@ export const UnifiedHub: React.FC<Props> = ({ folders, onClose, onToast, initial
         const r = await api.getSharedBudgets();
         setBudgets(r.budgets || []);
       } else if (t === 'profile') {
-        const [sp, ra] = await Promise.all([api.getSizeProfile(), api.getRateAlerts()]);
+        const [sp, ra, ev] = await Promise.all([
+          api.getSizeProfile(),
+          api.getRateAlerts(),
+          api.getEvdsInflation().catch(() => null),
+        ]);
         setSizeProf(sp.profile || { top_size: '', bottom_size: '', shoe_size: '' });
         setRateAlerts(ra.alerts || []);
+        if (ev) setEvds(ev);
       } else if (t === 'shortcut') {
         const r = await api.getShortcutKey();
         setShortcut({ api_key: r.api_key, endpoint: r.endpoint });
@@ -250,6 +256,45 @@ export const UnifiedHub: React.FC<Props> = ({ folders, onClose, onToast, initial
           {/* 5. Kişisel Beden Profili + Altın/Döviz Alarmları */}
           {!loading && tab === 'profile' && (
             <div className="space-y-5">
+              {/* F-2.1 Spotify Sanatçı Radarı + K-7.2 TCMB EVDS Canlı TÜFE */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div className="p-4 rounded-2xl space-y-2" style={{ background: 'var(--surface-2)', border: '1px solid var(--border)' }}>
+                  <div className="text-xs font-bold">🎵 Spotify Sanatçı Radarı</div>
+                  <div className="text-[11px]" style={{ color: 'var(--muted)' }}>
+                    En çok dinlediğin 20 sanatçıyı tek tıkla Sahne konser radarına aktarır.
+                  </div>
+                  <button
+                    onClick={async () => {
+                      try {
+                        const r = await api.getSpotifyAuthUrl();
+                        if (r.auth_url) api.openExternal(r.auth_url);
+                      } catch (e: any) {
+                        onToast(String(e?.message || 'Spotify bağlantısı başlatılamadı'));
+                      }
+                    }}
+                    className="px-3.5 py-1.5 rounded-xl text-xs font-bold cursor-pointer"
+                    style={{ background: '#1DB954', color: '#041208' }}
+                  >
+                    Spotify ile Bağlan
+                  </button>
+                </div>
+                <div className="p-4 rounded-2xl space-y-1.5" style={{ background: 'var(--surface-2)', border: '1px solid var(--border)' }}>
+                  <div className="text-xs font-bold">🏛️ TCMB EVDS Canlı Enflasyon (TÜFE)</div>
+                  {evds ? (
+                    <>
+                      <div className="text-sm font-mono-num font-bold" style={{ color: 'var(--accent)' }}>
+                        Yıllık %{evds.tufe_yoy_pct} · Aylık %{evds.monthly_pct}
+                      </div>
+                      <div className="text-[10.5px]" style={{ color: 'var(--muted)' }}>
+                        Dönem: {evds.period} {evds.live ? '· Canlı EVDS ✓' : '· Yedek'}
+                      </div>
+                    </>
+                  ) : (
+                    <div className="text-[11px]" style={{ color: 'var(--muted)' }}>EVDS verisi alınıyor...</div>
+                  )}
+                </div>
+              </div>
+
               <div className="p-4 rounded-2xl space-y-3" style={{ background: 'var(--surface-2)', border: '1px solid var(--border)' }}>
                 <div className="text-xs font-bold">📏 Kişisel Beden Profilim (Yeni ürün eklenince otomatik izlenir)</div>
                 <div className="grid grid-cols-3 gap-2">

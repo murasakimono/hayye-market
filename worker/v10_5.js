@@ -59,6 +59,60 @@ export async function handlePublicV105Routes(request, env, path, method, jsonFn,
     });
   }
 
+  // F-2.1: Spotify OAuth Callback -> En Çok Dinlenen 20 Sanatçıyı Sahne Radarına Otomatik Ekle
+  if (method === "GET" && path === "/api/spotify/callback") {
+    const u = new URL(request.url);
+    const code = u.searchParams.get("code") || "";
+    const state = u.searchParams.get("state") || "";
+    if (!code || !state) return Response.redirect("https://hayyemarket.com/?spotify=cancel", 302);
+    const stRow = await env.DB.prepare("SELECT val FROM settings WHERE key = ?1").bind(`spotify_state:${state}`).first();
+    if (!stRow?.val) return Response.redirect("https://hayyemarket.com/?spotify=invalid_state", 302);
+    await env.DB.prepare("DELETE FROM settings WHERE key = ?1").bind(`spotify_state:${state}`).run();
+    const uid = Number(stRow.val);
+    const cid = env.SPOTIFY_CLIENT_ID || "";
+    const csec = env.SPOTIFY_CLIENT_SECRET || "";
+    if (!cid || !csec) return Response.redirect("https://hayyemarket.com/?spotify=no_secret", 302);
+    try {
+      const tokRes = await fetch("https://accounts.spotify.com/api/token", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/x-www-form-urlencoded",
+          Authorization: `Basic ${btoa(`${cid}:${csec}`)}`,
+        },
+        body: new URLSearchParams({
+          grant_type: "authorization_code",
+          code,
+          redirect_uri: "https://hayyemarket.com/api/spotify/callback",
+        }).toString(),
+      });
+      const tokJson = await tokRes.json();
+      if (!tokJson?.access_token) return Response.redirect("https://hayyemarket.com/?spotify=token_err", 302);
+      const topRes = await fetch("https://api.spotify.com/v1/me/top/artists?limit=20&time_range=medium_term", {
+        headers: { Authorization: `Bearer ${tokJson.access_token}` },
+      });
+      const topJson = await topRes.json();
+      const names = (topJson?.items || []).map((a) => String(a?.name || "").trim()).filter(Boolean);
+      if (names.length > 0) {
+        const key = `u:${uid}:event_artists`;
+        const prevRow = await env.DB.prepare("SELECT val FROM settings WHERE key = ?1").bind(key).first();
+        const merged = new Set(
+          String(prevRow?.val || "")
+            .split(/[,\n]+/)
+            .map((s) => s.trim())
+            .filter(Boolean)
+        );
+        for (const n of names) merged.add(n);
+        const valStr = Array.from(merged).join(", ");
+        await env.DB.prepare("INSERT INTO settings (key, val) VALUES (?1, ?2) ON CONFLICT(key) DO UPDATE SET val = excluded.val")
+          .bind(key, valStr)
+          .run();
+      }
+      return Response.redirect(`https://hayyemarket.com/?spotify=ok&count=${names.length}`, 302);
+    } catch {
+      return Response.redirect("https://hayyemarket.com/?spotify=err", 302);
+    }
+  }
+
   // F-1.20: iPhone Safari Kestirme ile 1 Tıkla Ürün Ekleme (X-Shortcut-Key)
   if (method === "POST" && path === "/api/shortcut/add") {
     const key = (request.headers.get("X-Shortcut-Key") || "").trim();
@@ -80,6 +134,30 @@ export async function handlePublicV105Routes(request, env, path, method, jsonFn,
 
 // Authed Faz 3 Routes
 export async function handleAuthedV105Routes(request, env, path, method, activeUser, visibleWs, jsonFn) {
+  // F-2.1: Spotify Sanatçı Radarı OAuth Başlatma
+  if (path === "/api/spotify/auth-url" && method === "GET") {
+    const cid = env.SPOTIFY_CLIENT_ID || "";
+    if (!cid) return jsonFn({ error: "SPOTIFY_CLIENT_ID tanımlı değil." }, 400);
+    const state = randomHex(20);
+    await env.DB.prepare("INSERT INTO settings (key, val) VALUES (?1, ?2) ON CONFLICT(key) DO UPDATE SET val = excluded.val")
+      .bind(`spotify_state:${state}`, String(activeUser.id))
+      .run();
+    const qs = new URLSearchParams({
+      client_id: cid,
+      response_type: "code",
+      redirect_uri: "https://hayyemarket.com/api/spotify/callback",
+      scope: "user-top-read",
+      state,
+    });
+    return jsonFn({ ok: true, auth_url: `https://accounts.spotify.com/authorize?${qs.toString()}` });
+  }
+
+  // K-7.2: TCMB EVDS Canlı TÜFE Enflasyon Verisi
+  if (path === "/api/evds/inflation" && method === "GET") {
+    const info = await fetchTcmbEvdsInflation(env);
+    return jsonFn({ ok: true, ...info });
+  }
+
   // F-1.20 & F-11.6: Kişisel Kestirme / API Anahtarı
   if (path === "/api/shortcut-key" && method === "GET") {
     let row = await env.DB.prepare("SELECT api_key FROM user_api_keys WHERE user_id = ?1").bind(activeUser.id).first();
@@ -287,6 +365,45 @@ export async function handleAuthedV105Routes(request, env, path, method, activeU
   }
 
   return null;
+}
+
+// K-7.2: TCMB EVDS Canlı TÜFE (TP.FG.J0)
+let cachedEvds = null;
+let cachedEvdsAt = 0;
+export async function fetchTcmbEvdsInflation(env) {
+  if (cachedEvds && Date.now() - cachedEvdsAt < 12 * 3600_000) return cachedEvds;
+  const apiKey = env?.TCMB_EVDS_API_KEY || "";
+  if (!apiKey) return { live: false, tufe_yoy_pct: 35.0, monthly_pct: 2.5, period: "Varsayılan" };
+  try {
+    const now = new Date();
+    const pad = (n) => String(n).padStart(2, "0");
+    const endDate = `${pad(now.getUTCDate())}-${pad(now.getUTCMonth() + 1)}-${now.getUTCFullYear()}`;
+    const startYear = now.getUTCFullYear() - 2;
+    const startDate = `01-01-${startYear}`;
+    const url = `https://evds2.tcmb.gov.tr/service/evds/series=TP.FG.J0&startDate=${startDate}&endDate=${endDate}&type=json`;
+    const r = await fetch(url, { headers: { key: apiKey, "User-Agent": "HayyeMarket/10.6" } });
+    if (r.ok) {
+      const j = await r.json();
+      const valid = (j?.items || []).filter((x) => Number(x?.TP_FG_J0) > 0);
+      if (valid.length >= 13) {
+        const latest = valid[valid.length - 1];
+        const prevYear = valid[valid.length - 13];
+        const prevMonth = valid[valid.length - 2];
+        const yoy = ((Number(latest.TP_FG_J0) - Number(prevYear.TP_FG_J0)) / Number(prevYear.TP_FG_J0)) * 100;
+        const mom = ((Number(latest.TP_FG_J0) - Number(prevMonth.TP_FG_J0)) / Number(prevMonth.TP_FG_J0)) * 100;
+        cachedEvds = {
+          live: true,
+          tufe_yoy_pct: Number(yoy.toFixed(2)),
+          monthly_pct: Number(mom.toFixed(2)),
+          index_value: Number(latest.TP_FG_J0),
+          period: String(latest.Tarih || ""),
+        };
+        cachedEvdsAt = Date.now();
+        return cachedEvds;
+      }
+    }
+  } catch {}
+  return { live: false, tufe_yoy_pct: 35.0, monthly_pct: 2.5, period: "Yedek" };
 }
 
 // F-5.3 Cron checker for Gold/USD/EUR threshold alerts

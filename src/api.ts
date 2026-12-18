@@ -707,4 +707,6 @@ export const api = {
   toggleGiftReserve: (productId: number) =>
     httpJson<{ ok: boolean; reserved: boolean }>(`/api/products/${productId}/gift-reserve`, { method: 'POST' }),
   exportBackupJson: () => httpJson<any>('/api/backup/export'),
+  getSpotifyAuthUrl: () => httpJson<{ ok: boolean; auth_url: string }>('/api/spotify/auth-url'),
+  getEvdsInflation: () => httpJson<{ ok: boolean; live: boolean; tufe_yoy_pct: number; monthly_pct: number; period: string }>('/api/evds/inflation'),
 };
