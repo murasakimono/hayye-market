@@ -213,9 +213,15 @@ export const ReportCardPanel: React.FC<Props> = ({ onToast }) => {
             </div>
           </div>
           <div className="p-3.5 rounded-2xl" style={{ background: 'var(--surface-2)' }}>
-            <div className="text-[10px]" style={{ color: 'var(--muted)' }}>5 YILLIK BACKTEST ALFA</div>
-            <div className="text-xl font-bold text-emerald-300 mt-1">+{rc.backtest_reference.avg_excess_vs_bist_pct} puan</div>
-            <div className="text-[10px]" style={{ color: 'var(--muted)' }}>BIST 100 üstü / 20g (939 Al)</div>
+            <div className="text-[10px]" style={{ color: 'var(--muted)' }}>CANLI BIST 100 ALFASI</div>
+            <div className="text-xl font-bold text-emerald-300 mt-1">
+              {rc.ready && rc.avg_excess_vs_bist_pct != null
+                ? `${rc.avg_excess_vs_bist_pct >= 0 ? '+' : ''}${rc.avg_excess_vs_bist_pct} puan`
+                : 'Ölçülüyor'}
+            </div>
+            <div className="text-[10px]" style={{ color: 'var(--muted)' }}>
+              {rc.ready ? `BIST 100 üstü / 20g (${rc.al_evaluated} Al)` : `${rc.maturity_days || 0}/20 iş günü`}
+            </div>
           </div>
           <div className="p-3.5 rounded-2xl" style={{ background: 'var(--surface-2)' }}>
             <div className="text-[10px]" style={{ color: 'var(--muted)' }}>PPF RİSKSİZ EŞİK (20G)</div>
