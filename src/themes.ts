@@ -4,7 +4,8 @@ export type ThemeId =
   | 'atelier-ivory'
   | 'arctic-frost'
   | 'midnight-botanical'
-  | 'rose-anthracite';
+  | 'rose-anthracite'
+  | 'oled-pitch';
 
 export interface ThemeDef {
   id: ThemeId;
@@ -56,6 +57,13 @@ export const THEMES: ThemeDef[] = [
     subtitle: 'Mat antrasit & yumuşak toz pembe',
     isLight: false,
     swatch: ['#16171B', '#E6A4B4', '#C89FA8'],
+  },
+  {
+    id: 'oled-pitch',
+    name: 'OLED Saf Siyah',
+    subtitle: 'Gerçek #000000 ekran & zümrüt aksan',
+    isLight: false,
+    swatch: ['#000000', '#10B981', '#27272A'],
   },
 ];
 

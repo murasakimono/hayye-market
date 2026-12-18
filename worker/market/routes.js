@@ -87,8 +87,7 @@ export const CORE_BIST_UNIVERSE = [
 
 export async function ensureCoreInstruments(db) {
   const now = new Date().toISOString();
-  const countRow = await db.prepare("SELECT COUNT(*) as c FROM mk_instruments").first();
-  if (Number(countRow?.c || 0) >= CORE_BIST_UNIVERSE.length) return;
+  // PY5: Sayı kontrolüyle erken dönme — eksik kalan tüm sembolleri INSERT OR IGNORE ile tamamla
   const stmts = CORE_BIST_UNIVERSE.map((it) =>
     db
       .prepare(
@@ -231,7 +230,6 @@ export async function runMarketScoringBatch(db, range = "2y", limit = 100) {
       computeFundamentalScore(db, st.id, st.sector).catch(() => null),
     ]);
 
-    const bucketHitRate = rc.ready && rc.bucket_hit_rates?.Al != null ? rc.bucket_hit_rates.Al : null;
     const ev = evaluateInstrument({
       bars,
       bistBars,
@@ -240,15 +238,19 @@ export async function runMarketScoringBatch(db, range = "2y", limit = 100) {
       prevSignal: prevSig,
       inPortfolio: false,
       weights: activeWeights,
-      bucketHitRate,
+      bucketHitRate: null,
     });
+    // PY1: Her etiket (Al / Alma / Sat) yalnızca KENDİ kovasının geçmiş isabet oranını alır
+    if (rc.ready && rc.bucket_hit_rates && rc.bucket_hit_rates[ev.label] != null) {
+      ev.confidence = Math.max(20, Math.min(95, Math.round(rc.bucket_hit_rates[ev.label])));
+    }
 
     const sigDate = bars[bars.length - 1].bar_date;
-    // Likidite filtresi (son 5 gün ort. hacim * fiyat >= 5M TL) + 2 gece üst üste Al (veya ilk taramada güçlü Al)
+    // PY2: Boş hacim (0) likit sayılmaz; ardışık 2 gün Al şartı gerçek kontrol edilir
     const last5 = bars.slice(-5);
     const avgTurnover = last5.reduce((a, b) => a + Number(b.volume || 0) * Number(b.close || 0), 0) / Math.max(1, last5.length);
-    const liquidOk = avgTurnover >= 5_000_000 || avgTurnover === 0;
-    const consecutiveOk = !prevSig || prevSig.label === "Al" || ev.score >= 55;
+    const liquidOk = avgTurnover > 0 && avgTurnover >= 5_000_000;
+    const consecutiveOk = Boolean(prevSig && prevSig.label === "Al");
     const isCandidate = ev.label === "Al" && !ev.speculative_flag && liquidOk && consecutiveOk ? 1 : 0;
 
     // ON CONFLICT DO UPDATE (INSERT OR REPLACE yerine — mk_outcomes satırları asla yetim kalmaz!)
@@ -332,6 +334,25 @@ export async function handleMarketRoutes(request, env, path, method, user, json)
     const portCodes = new Set((portRes.results || []).map((p) => String(p.asset_code || "").toUpperCase()));
     const sigMap = new Map((sigRes.results || []).map((s) => [Number(s.instrument_id), s]));
 
+    // A1: Pusula dikey ekseni için gerçek 20 günlük BIST 100 göreceli güç (excess return %) hesabı
+    const recentBarsRes = (
+      await env.DB.prepare(
+        `SELECT instrument_id, bar_date, COALESCE(adj_close, close) as c
+         FROM mk_bars WHERE bar_date >= date('now', '-45 day') ORDER BY bar_date ASC`
+      ).all().catch(() => ({ results: [] }))
+    ).results || [];
+    const barByInst = new Map();
+    for (const br of recentBarsRes) {
+      const id = Number(br.instrument_id);
+      if (!barByInst.has(id)) barByInst.set(id, []);
+      barByInst.get(id).push(Number(br.c || 0));
+    }
+    const xuRow = (await env.DB.prepare("SELECT id FROM mk_instruments WHERE symbol = 'XU100'").first().catch(() => null));
+    const xuSeries = xuRow ? (barByInst.get(Number(xuRow.id)) || []) : [];
+    const xuRet20 = xuSeries.length >= 2 && xuSeries[0] > 0
+      ? ((xuSeries[xuSeries.length - 1] - xuSeries[Math.max(0, xuSeries.length - 21)]) / xuSeries[Math.max(0, xuSeries.length - 21)]) * 100
+      : 0;
+
     // Son 10 gün izi + 5 günlük momentum hesabı (Pusula y ekseni & izler için)
     const trailRes = (
       await env.DB.prepare(
@@ -360,8 +381,17 @@ export async function handleMarketRoutes(request, env, path, method, user, json)
       const displayLabel = rawLabel === "Sat" && !inPort ? "Alma" : rawLabel;
       const trList = (trailMap.get(Number(inst.id)) || []).slice(-6);
       const curScore = sig ? Number(sig.score) : 0;
+      // Gerçek 20 günlük göreceli güç (hisse 20g getiri - BIST 100 20g getiri) — Pusula y=0 çizgisinden kurtulur!
+      const sBars = barByInst.get(Number(inst.id)) || [];
+      let relMomentum = 0;
+      if (sBars.length >= 2) {
+        const base = sBars[Math.max(0, sBars.length - 21)];
+        const last = sBars[sBars.length - 1];
+        if (base > 0) relMomentum = Math.max(-30, Math.min(30, Math.round(((last - base) / base) * 100 - xuRet20)));
+      }
       const prev5Score = trList.length >= 2 ? Number(trList[0].score) : curScore;
-      const momentum5d = Math.max(-30, Math.min(30, Math.round(curScore - prev5Score)));
+      const scoreDelta = Math.round(curScore - prev5Score);
+      const momentum5d = relMomentum !== 0 ? relMomentum : Math.max(-30, Math.min(30, scoreDelta));
 
       stocks.push({
         id: inst.id,

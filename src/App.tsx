@@ -107,11 +107,11 @@ function voteLabel(v: string): { text: string; color: string; bg: string } {
 }
 
 function inditexWaveHint(p: ProductDetail): { wave: string; advice: string } | null {
-  const isFashion =
-    /zara|bershka|stradivarius|pullandbear|massimo|oysho|flaw|hype|nike|beymen|boyner/i.test(
-      p.primary_url + ' ' + p.folder_name
-    ) || p.sizes.length > 0;
-  if (!isFashion) return null;
+  // Y12: Sezon / SINT paneli yalnızca Inditex grubu mağazalarında gösterilir
+  const isInditex = /zara\.com|bershka\.com|stradivarius\.com|pullandbear\.com|massimodutti\.com|oysho\.com/i.test(
+    p.primary_url || ''
+  );
+  if (!isInditex) return null;
   const inStockCount = p.sizes.filter((s) => s.in_stock).length;
   const totalSizes = p.sizes.length;
   const drop = p.discount_verdict.pct_vs_avg;
@@ -1723,7 +1723,11 @@ export default function App() {
                 <Truck className="w-3.5 h-3.5" style={{ color: 'var(--accent)' }} />
                 <span>
                   <strong>{b.store}</strong> ({b.count} ürün • {fmtTry(b.total)}):{' '}
-                  {b.missing === 0
+                  {/trendyol|hepsiburada|amazon/i.test(b.store)
+                    ? b.missing === 0
+                      ? 'Tahmini kargo eşiği geçildi (satıcı bazlı değişebilir)'
+                      : `Tahmini eşik için ${fmtTry(b.missing)} kaldı (satıcı bazlı)`
+                    : b.missing === 0
                     ? 'Ücretsiz kargo eşiğini geçtin ✓'
                     : `Ücretsiz kargo için ${fmtTry(b.missing)} kaldı`}
                 </span>
@@ -3044,7 +3048,7 @@ export default function App() {
                             className="font-mono-num font-bold"
                             style={{ color: diffPct < 0 ? '#10B981' : '#F43F5E' }}
                           >
-                            İlk takibe göre {diffPct < 0 ? `${Math.abs(diffPct)}% ucuzladı` : `%${diffPct} arttı`}
+                            İlk takibe göre {diffPct < 0 ? `%${Math.abs(diffPct)} ucuzladı` : `%${diffPct} arttı`}
                           </span>
                         )}
                       </div>
@@ -3376,7 +3380,7 @@ export default function App() {
                             )}
                           </div>
                           <div className="text-xs mt-1.5 font-mono-num" style={{ color: 'var(--ink)' }}>
-                            {fmtUsd(usdVal)} • {goldGr.toFixed(2)} gr Altın • 6 Taksit Efektif: <strong>{fmtTry(effective6m)}</strong>
+                            {fmtUsd(usdVal)} • {goldGr.toFixed(2)} gr Altın • 6 Taksit Bugünkü Değer (enflasyonlu): <strong>{fmtTry(effective6m)}</strong>
                           </div>
                         </div>
                         <div className="text-[11px]" style={{ color: 'var(--muted)' }}>
@@ -4435,8 +4439,8 @@ export default function App() {
         )}
       </AnimatePresence>
 
-      {/* v9.3: Hayye Canlı Monogram Karakteri (Yön B — Veriden gelen duygu + rakam doğrulamalı ses) */}
-      {(() => {
+      {/* v9.3 + A2: Hayye Canlı Monogram Karakteri (modal açıkken gizlenir, içeriği kapatmaz) */}
+      {!selected && !showSettings && !showGuide && (() => {
         const fakeHit = products.find((p) => p.discount_verdict?.status === 'INFLATED_FAKE' || p.legal_discount?.status === 'violation');
         const dipHit = products.find((p) => p.discount_verdict?.status === 'GENUINE_DIP' || p.discount_verdict?.status === 'GENUINE_DROP');
         let mood: MonogramMood = 'calm';

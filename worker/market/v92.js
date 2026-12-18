@@ -1,49 +1,45 @@
 // Hayye Market v10.0 — Sabah Gazetesi (08:30), Tek Kaynak Karne & Aylık Ağırlık Otomatik Ayarı
 import { parseTrIpoEndDate } from "./v91.js";
 
-// Sonuçlanmış etiketleri (5/20/60 iş günü) mk_outcomes tablosuna işle (tüm olgunlaşmış ama eksik sinyaller)
+// PY3: Ufuk başına ayrı olgunlaşmış sorgu (5/20/60 iş günü — 60 günlük bekleyenler 5/20'yi asla tıkamaz!)
 export async function evaluateMatureOutcomes(db) {
   const now = new Date().toISOString();
-  const sigs = (
-    await db
-      .prepare(
-        `SELECT s.* FROM mk_signals s
-         WHERE s.signal_date <= date('now', '-5 day')
-           AND (SELECT COUNT(*) FROM mk_outcomes o WHERE o.signal_id = s.id) < 3
-         ORDER BY s.signal_date ASC LIMIT 300`
-      )
-      .all()
-  ).results || [];
-
   const xuInst = await db.prepare("SELECT id FROM mk_instruments WHERE symbol = 'XU100'").first();
   let written = 0;
 
-  for (const s of sigs) {
-    const existingH = new Set(
-      ((await db.prepare("SELECT horizon_days FROM mk_outcomes WHERE signal_id = ?1").bind(s.id).all()).results || []).map(
-        (r) => Number(r.horizon_days)
-      )
-    );
-    const bars = (
+  for (const horizon of [5, 20, 60]) {
+    const calDays = Math.ceil(horizon * 1.4);
+    const sigs = (
       await db
-        .prepare("SELECT bar_date, adj_close, close FROM mk_bars WHERE instrument_id = ?1 AND bar_date >= ?2 ORDER BY bar_date ASC LIMIT 65")
-        .bind(s.instrument_id, s.signal_date)
+        .prepare(
+          `SELECT s.* FROM mk_signals s
+           WHERE s.signal_date <= date('now', '-${calDays} day')
+             AND NOT EXISTS (SELECT 1 FROM mk_outcomes o WHERE o.signal_id = s.id AND o.horizon_days = ?1)
+           ORDER BY s.signal_date DESC LIMIT 120`
+        )
+        .bind(horizon)
         .all()
     ).results || [];
-    if (bars.length < 6) continue;
 
-    const xuBars = xuInst
-      ? (
-          await db
-            .prepare("SELECT bar_date, adj_close, close FROM mk_bars WHERE instrument_id = ?1 AND bar_date >= ?2 ORDER BY bar_date ASC LIMIT 65")
-            .bind(xuInst.id, s.signal_date)
-            .all()
-        ).results || []
-      : [];
-    const xuByDate = new Map(xuBars.map((b) => [b.bar_date, Number(b.adj_close || b.close)]));
+    for (const s of sigs) {
+      const bars = (
+        await db
+          .prepare("SELECT bar_date, adj_close, close FROM mk_bars WHERE instrument_id = ?1 AND bar_date >= ?2 ORDER BY bar_date ASC LIMIT 65")
+          .bind(s.instrument_id, s.signal_date)
+          .all()
+      ).results || [];
+      if (bars.length <= horizon) continue;
 
-    for (const horizon of [5, 20, 60]) {
-      if (existingH.has(horizon) || bars.length <= horizon) continue;
+      const xuBars = xuInst
+        ? (
+            await db
+              .prepare("SELECT bar_date, adj_close, close FROM mk_bars WHERE instrument_id = ?1 AND bar_date >= ?2 ORDER BY bar_date ASC LIMIT 65")
+              .bind(xuInst.id, s.signal_date)
+              .all()
+          ).results || []
+        : [];
+      const xuByDate = new Map(xuBars.map((b) => [b.bar_date, Number(b.adj_close || b.close)]));
+
       const p0 = Number(bars[0].adj_close || bars[0].close);
       const pH = Number(bars[horizon].adj_close || bars[horizon].close);
       if (p0 <= 0) continue;
@@ -53,6 +49,7 @@ export async function evaluateMatureOutcomes(db) {
       const bH = xuByDate.get(bars[horizon].bar_date) || (xuBars[horizon] ? Number(xuBars[horizon].adj_close || xuBars[horizon].close) : 0);
       if (b0 > 0 && bH > 0) bistRet = ((bH - b0) / b0) * 100;
 
+      // PY8: İsabet BIST 100'e göre fazla getiri (excess = ret_stock - ret_xu100) üzerinden hesaplanır
       const excess = stockRet - bistRet;
       const ppfRet = (horizon / 20) * 3.5;
       let isHit = 0;
@@ -83,25 +80,25 @@ export async function evaluateMatureOutcomes(db) {
   return written;
 }
 
-// Aylık ağırlık otomatik ayarı (en az 30 sonuç frenli, max ±0.05 adım)
+// PY7: Aylık ağırlık otomatik ayarı (en az 15 farklı sinyal günü ve 100 sonuç frenli, max ±0.05 adım)
 export async function maybeAutoTuneWeights(db) {
   const latest = await db.prepare("SELECT * FROM mk_weights ORDER BY version DESC LIMIT 1").first();
   if (!latest || Number(latest.locked || 0) === 1) return { tuned: false, reason: "locked_or_empty" };
-  // Son güncellemeden en az 25 gün geçmiş olmalı
   if (latest.created_at && Date.now() - Date.parse(latest.created_at) < 25 * 86400_000) {
     return { tuned: false, reason: "cooldown" };
   }
   const rows = (
     await db
       .prepare(
-        `SELECT o.is_hit, s.tech_score, s.news_score, s.fund_score
+        `SELECT o.is_hit, s.signal_date, s.tech_score, s.news_score, s.fund_score
          FROM mk_outcomes o JOIN mk_signals s ON o.signal_id = s.id
          WHERE o.horizon_days = 20 AND s.label = 'Al'
-         ORDER BY o.evaluated_at DESC LIMIT 120`
+         ORDER BY o.evaluated_at DESC LIMIT 200`
       )
       .all()
   ).results || [];
-  if (rows.length < 30) return { tuned: false, reason: `need_30_have_${rows.length}` };
+  const distinctDays = new Set(rows.map((r) => String(r.signal_date || "").slice(0, 10))).size;
+  if (rows.length < 100 || distinctDays < 15) return { tuned: false, reason: `need_100_rows_15_days_have_${rows.length}_${distinctDays}` };
 
   const corr = (key) => {
     let hitSum = 0, hitCnt = 0, missSum = 0, missCnt = 0;
@@ -208,12 +205,7 @@ export async function getReportCard(db, userId = null) {
     avg_return_pct: avgReturn,
     ppf_benchmark_20d_pct: avgPpf,
     bucket_hit_rates: bucketHitRates,
-    backtest_reference: {
-      period: "5 Yıl (BIST 30 Örneklemi, %0.2 Maliyet)",
-      al_signals: 939,
-      avg_excess_vs_bist_pct: 1.24,
-      alma_avoid_pct: 61.7,
-    },
+    backtest_reference: null,
     weights: weightsRes.results || [],
     user_predictions_count: Number(predRes?.total || 0),
     recent_outcomes: outcomes.slice(0, 15),
@@ -285,20 +277,24 @@ export async function generateMorningBrief(env, user) {
     note: s.flip_condition || "",
   }));
 
-  // Takvim: yalnızca GELECEK tarihli halka arzlar + aktif abonelikler
+  // Takvim: yalnızca GELECEK tarihli halka arzlar + geçmiş arzları D1'de otomatik 'tamamlandi' yap (PY4)
   const calendar = [];
   for (const ip of ipoRes.results || []) {
     const endDt = parseTrIpoEndDate(ip.demand_end);
-    if (endDt && endDt.getTime() < todayUtc) continue;
+    if (endDt && endDt.getTime() < todayUtc) {
+      await db.prepare("UPDATE mk_ipos SET stage = 'tamamlandi' WHERE company = ?1 AND stage IN ('talep','spk_onay')").bind(ip.company).run().catch(() => null);
+      continue;
+    }
     calendar.push(`🛫 Halka Arz: ${ip.symbol || ip.company} (${ip.demand_end || ip.stage})`);
   }
   for (const sb of (subRes.results || []).slice(0, 3)) {
     calendar.push(`📦 Abonelik: ${sb.name} (${Math.round(Number(sb.amount_try || 0))} ₺)`);
   }
 
+  // PY4: Gazete ve Karne tek kaynaktan (rc.ready) konuşur — asla çelişmez, sabit backtest sayısı yazmaz!
   const karneNote = rc.ready && rc.al_hit_rate_pct != null
-    ? `20 günlük karnede ${rc.al_evaluated} Al etiketinin ${rc.al_hits}'i BIST 100'ü geçti (%${rc.al_hit_rate_pct}).`
-    : `Canlı karne ölçülüyor (${Math.min(20, rc.maturity_days)}/20 iş günü — 5 yıllık backtest alfası +1.24 puan).`;
+    ? `20 iş günlük canlı karnede ${rc.al_evaluated} Al etiketinin ${rc.al_hits}'i BIST 100'ü geçti (%${rc.al_hit_rate_pct}).`
+    : `Canlı karne ölçülüyor (${Math.min(20, rc.maturity_days)}/20 iş günü — olgunlaşınca gerçek isabet oranı açılacak).`;
 
   const content = {
     brief_date: today,

@@ -256,15 +256,20 @@ export async function previewBoutiqueDrops(urlStr) {
   try { u = new URL(urlStr); } catch { return { ok: false, items: [], error: "Geçersiz URL" }; }
   const origin = u.origin;
 
-  // 1. Önce Shopify /products.json?limit=8 dene (22+ mağaza için anında çalışır)
+  // 1. Önce Shopify /products.json?limit=24 çekip published_at/created_at'e göre EN YENİ 8 ürünü sırala (N13)
   try {
-    const r = await fetch(`${origin}/products.json?limit=8`, {
+    const r = await fetch(`${origin}/products.json?limit=24`, {
       headers: { "User-Agent": "Mozilla/5.0 Chrome/131.0.0.0", Accept: "application/json" },
     });
     if (r.ok) {
       const j = await r.json();
       if (Array.isArray(j?.products) && j.products.length > 0) {
-        const items = j.products.slice(0, 8).map((p) => {
+        const sorted = [...j.products].sort((a, b) => {
+          const ta = Date.parse(a.published_at || a.created_at || "") || 0;
+          const tb = Date.parse(b.published_at || b.created_at || "") || 0;
+          return tb - ta;
+        });
+        const items = sorted.slice(0, 8).map((p) => {
           const vs = Array.isArray(p.variants) ? p.variants : [];
           const prices = vs.map((v) => Number(v.price)).filter((n) => n > 0);
           return {

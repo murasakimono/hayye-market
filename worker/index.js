@@ -17,7 +17,7 @@ import { generateMorningBrief, evaluateMatureOutcomes, maybeAutoTuneWeights } fr
 import { detectStockFromHtml, detectProductCategory, searchCategoryStores, isStrictProductMatch } from "./store_matcher.js";
 import { extractPlatformSizesAndColors, handleBoutiquesRoute } from "./boutiques.js";
 
-const VERSION = "10.3.0";
+const VERSION = "10.4.0";
 
 // #2.3 D1 tabanlı başarısız giriş deneme sınırı (sadece yanlış şifre sayılır, doğru girişte sıfırlanır)
 async function isLoginBlocked(db, ip) {
@@ -307,6 +307,23 @@ async function fetchMarketRates(db = null) {
       }
     }
   } catch {}
+
+  // 1b. K-7.1 Yedek Resmi Kur: TCMB today.xml (open.er-api erişilemezse)
+  if (usd <= 20) {
+    try {
+      const tr = await fetch("https://www.tcmb.gov.tr/kurlar/today.xml");
+      if (tr.ok) {
+        const xml = await tr.text();
+        const uM = xml.match(/CurrencyCode="USD"[\s\S]*?<ForexSelling>([0-9.]+)<\/ForexSelling>/i);
+        const eM = xml.match(/CurrencyCode="EUR"[\s\S]*?<ForexSelling>([0-9.]+)<\/ForexSelling>/i);
+        if (uM && Number(uM[1]) > 20) {
+          usd = Number(uM[1]);
+          if (eM && Number(eM[1]) > 20) eur = Number(eM[1]);
+          live = true;
+        }
+      }
+    } catch {}
+  }
 
   // 2. Primary Gold (gold-api.com XAU spot — Cloudflare geo-block yok + Binance PAXG yedek)
   if (usd > 20) {

@@ -11,7 +11,9 @@ function addMonthsClamped(year, month0, day, deltaMonths) {
 }
 
 export function computeNextDue(sub, nowDate = new Date()) {
-  const todayUtc = Date.UTC(nowDate.getUTCFullYear(), nowDate.getUTCMonth(), nowDate.getUTCDate());
+  // N6: Türkiye saat dilimi (UTC+3 / Europe/Istanbul) gün sınırı — 00:00-03:00 TR arası 1 gün kaymaz
+  const trNow = new Date(nowDate.getTime() + 3 * 3600_000);
+  const todayUtc = Date.UTC(trNow.getUTCFullYear(), trNow.getUTCMonth(), trNow.getUTCDate());
   const cycle = sub.billing_cycle === "yearly" ? "yearly" : sub.billing_cycle === "quarterly" ? "quarterly" : "monthly";
   const stepMonths = cycle === "yearly" ? 12 : cycle === "quarterly" ? 3 : 1;
   const day = Math.min(31, Math.max(1, Number(sub.billing_day || 1)));

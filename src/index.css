@@ -115,6 +115,31 @@
   --orb-3: rgba(110, 114, 128, 0.15);
 }
 
+/* F-10.6: Gerçek OLED Saf Siyah Tema */
+[data-theme="oled-pitch"] {
+  --bg: #000000;
+  --surface: rgba(10, 10, 12, 0.92);
+  --surface-solid: #09090B;
+  --surface-2: rgba(255, 255, 255, 0.045);
+  --ink: #FAFAFA;
+  --muted: #8E95A2;
+  --accent: #10B981;
+  --accent-ink: #03110B;
+  --accent-2: #34D399;
+  --danger: #F43F5E;
+  --border: rgba(255, 255, 255, 0.10);
+  --border-strong: rgba(255, 255, 255, 0.20);
+  --glass: rgba(8, 8, 10, 0.90);
+  --orb-1: rgba(16, 185, 129, 0.08);
+  --orb-2: rgba(59, 130, 246, 0.06);
+  --orb-3: rgba(139, 92, 246, 0.06);
+}
+
+/* A2: Sayfa altı güvenli boşluk — Monogram ve alt dock son kartları asla kapatmasın */
+main {
+  padding-bottom: calc(120px + env(safe-area-inset-bottom, 0px)) !important;
+}
+
 @layer base {
   html, body {
     max-width: 100vw;
