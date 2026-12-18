@@ -16,7 +16,7 @@ import { refreshMarketNews, refreshIpoRunway, refreshFundamentals } from "./mark
 import { generateMorningBrief, evaluateMatureOutcomes, maybeAutoTuneWeights } from "./market/v92.js";
 import { detectStockFromHtml, detectProductCategory, searchCategoryStores } from "./store_matcher.js";
 
-const VERSION = "10.1.0";
+const VERSION = "10.1.1";
 
 // #2.3 D1 tabanlı başarısız giriş deneme sınırı (sadece yanlış şifre sayılır, doğru girişte sıfırlanır)
 async function isLoginBlocked(db, ip) {
@@ -558,42 +558,54 @@ function computeBuySignal(desireScore, verdict, bestNew, targetPrice) {
 }
 
 function scoreOffer(storeName, sellerName, priceTry, medianPrice, isFake) {
-  let score = 40;
+  let score = 46;
   const reasons = [];
   const lower = `${storeName} ${sellerName}`.toLowerCase();
   const official = [
     "amazon", "vatan", "teknosa", "mediamarkt", "itopya", "incehesap",
     "sinerji", "gaming.gen", "apple", "samsung", "dyson", "hepsiburada",
+    "sephora", "gratis", "watsons", "rossmann", "boyner", "beymen", "zara",
+    "bershka", "stradivarius", "pullandbear", "mavi", "karaca", "kiko", "mac", "d&r",
   ];
-  const market = ["trendyol", "n11", "pazarama", "pttavm", "akakçe", "akakce", "idefix"];
+  const market = ["trendyol", "ty.gl", "n11", "pazarama", "pttavm", "akakçe", "akakce", "idefix"];
+  const knownBrand = ["lowera", "weswear", "itsbasic", "hiccup", "lethestudios", "flaw", "hypetr", "nike", "adidas", "superstep", "sneaksup"];
+  let trust_badge = "Mağaza";
   if (official.some((k) => lower.includes(k))) {
-    score += 30;
-    reasons.push({ label: "Resmî / Yetkili Büyük Mağaza", delta: 30, positive: true });
+    score += 34;
+    trust_badge = "Resmî Mağaza ✓";
+    reasons.push({ label: "Resmî / Yetkili Büyük Mağaza", delta: 34, positive: true });
   } else if (market.some((k) => lower.includes(k))) {
-    score += 18;
-    reasons.push({ label: "Pazaryeri Satıcısı", delta: 18, positive: true });
+    score += 24;
+    trust_badge = "Pazaryeri";
+    reasons.push({ label: "Pazaryeri Satıcısı", delta: 24, positive: true });
+  } else if (knownBrand.some((k) => lower.includes(k))) {
+    score += 28;
+    trust_badge = "Marka Sitesi ✓";
+    reasons.push({ label: "Markanın Kendi Sitesi", delta: 28, positive: true });
   } else {
-    score += 6;
-    reasons.push({ label: "Bağımsız / İkincil Satıcı", delta: 6, positive: true });
+    score += 10;
+    trust_badge = "Butik / Site";
+    reasons.push({ label: "Bağımsız / İkincil Satıcı", delta: 10, positive: true });
   }
   if (medianPrice > 0 && priceTry > 0) {
     const ratio = priceTry / medianPrice;
     if (ratio < 0.7) {
       score -= 22;
+      trust_badge = "⚠️ Fiyat Riski";
       reasons.push({ label: "Piyasa medyanından aşırı düşük fiyat (risk)", delta: -22, positive: false });
     } else if (ratio <= 1.08) {
-      score += 18;
-      reasons.push({ label: "Piyasa medyanıyla tutarlı fiyat bandı", delta: 18, positive: true });
+      score += 12;
+      reasons.push({ label: "Piyasa medyanıyla tutarlı fiyat bandı", delta: 12, positive: true });
     }
   }
   if (isFake) {
     score -= 15;
     reasons.push({ label: "Sahte indirim / bindirim şüphesi", delta: -15, positive: false });
   } else {
-    score += 12;
-    reasons.push({ label: "Temiz fiyat geçmişi (sahte indirim yok)", delta: 12, positive: true });
+    score += 8;
+    reasons.push({ label: "Temiz fiyat geçmişi (sahte indirim yok)", delta: 8, positive: true });
   }
-  return { trust_score: Math.max(10, Math.min(99, score)), trust_reasons: reasons };
+  return { trust_score: Math.max(10, Math.min(99, score)), trust_badge, trust_reasons: reasons };
 }
 
 function computeVerdict(bestNew, history) {
@@ -1003,9 +1015,51 @@ function cleanProductTitle(raw) {
 async function scrapeLayer1(urlStr) {
   const host = new URL(urlStr).hostname.replace(/^www\./, "");
   if (urlStr.includes("/products/")) {
+    const u = new URL(urlStr);
+    const cleanPath = u.pathname.replace(/\/$/, "");
+    // 1a. ÖNCE Shopify .js ucu (gerçek variants[].available boolean beden stoğu sadece .js ucunda döner!)
     try {
-      const u = new URL(urlStr);
-      const shopifyResp = await fetch(`${u.origin}${u.pathname.replace(/\/$/, "")}.json`, {
+      const jsResp = await fetch(`${u.origin}${cleanPath}.js`, {
+        headers: { "User-Agent": "Mozilla/5.0", Accept: "application/json" },
+      });
+      if (jsResp.ok) {
+        const prod = await jsResp.json();
+        if (prod?.title && Array.isArray(prod.variants)) {
+          const variants = prod.variants;
+          const prices = variants.map((v) => Number(v.price) / 100).filter((n) => n > 0);
+          const comparePrices = variants.map((v) => Number(v.compare_at_price || 0) / 100).filter((n) => n > 0);
+          const priceTry = prices.length ? Math.min(...prices) : 0;
+          const listPriceTry = comparePrices.length ? Math.max(...comparePrices) : null;
+          const sizes = variants
+            .filter((v) => v.title && v.title !== "Default Title")
+            .map((v) => ({
+              size: String(v.title),
+              in_stock: Boolean(v.available),
+              variant_id: String(v.id || ""),
+              cart_url: v.id ? `${u.origin}/cart/${v.id}:1` : null,
+            }));
+          const anyAvailable = typeof prod.available === "boolean" ? prod.available : variants.some((v) => Boolean(v.available));
+          const rawImg = prod.featured_image || prod.images?.[0] || "";
+          return {
+            ok: true,
+            waf_blocked: false,
+            title: cleanProductTitle(prod.title),
+            image_url: extractImageUrl(rawImg),
+            price_try: priceTry,
+            list_price_try: listPriceTry,
+            store_name: host,
+            sizes,
+            source: "shopify_js",
+            in_stock: anyAvailable ? 1 : 0,
+            stock_status: anyAvailable ? "in_stock" : "out_of_stock",
+            stock_note: anyAvailable ? "" : "Tükendi",
+          };
+        }
+      }
+    } catch {}
+    // 1b. Yedek: Shopify .json ucu
+    try {
+      const shopifyResp = await fetch(`${u.origin}${cleanPath}.json`, {
         headers: { "User-Agent": "Mozilla/5.0", Accept: "application/json" },
       });
       if (shopifyResp.ok) {
@@ -1140,6 +1194,11 @@ function extractImageUrl(raw) {
 
 function cleanStoreName(raw, urlStr = "") {
   let s = String(raw || "").trim().replace(/^\/+/, "").replace(/\d+[.,]\d+\s+\d+\s+yorum.*$/i, "").trim();
+  const lowS = s.toLowerCase();
+  const lowU = String(urlStr || "").toLowerCase();
+  if (lowS === "ty.gl" || lowU.includes("ty.gl/") || lowU.includes("trendyol.com")) return "Trendyol";
+  if (lowS === "app.hb.biz" || lowU.includes("hb.biz/") || lowU.includes("hepsiburada.com")) return "Hepsiburada";
+  if (lowS === "amzn.to" || lowU.includes("amazon.com.tr")) return "Amazon TR";
   if (!s || /^[\d.,\s]+$/.test(s) || s.length < 2) {
     try {
       const h = new URL(urlStr).hostname.replace(/^www\./, "");
@@ -1959,36 +2018,66 @@ export default {
             await env.DB.prepare("UPDATE products SET folder_id = ?1 WHERE id = ?2").bind(targetFolderId, pid).run();
             return json({ ok: true });
           }
-          // v10.1: Kategori Bazlı Diğer Mağazalarda Ara (Gratis/Watsons/Sephora/Vatan/İtopya/Marka Sitesi)
+          // v10.1.1: Kategori Bazlı Diğer Mağazalarda Ara (Worker OCC + PC Ev-IP Akakçe/HB/Marka + Aday Seçici)
           if (method === "POST" && action === "find-stores") {
             const minO = await env.DB.prepare("SELECT MIN(price_try) as m FROM offers WHERE product_id = ?1 AND price_try > 0").bind(pid).first();
             const fRow = await env.DB.prepare("SELECT name FROM folders WHERE id = ?1").bind(pRow.folder_id || 1).first();
-            const found = await searchCategoryStores({
-              title: pRow.title,
-              refPrice: Number(minO?.m || 0),
-              primaryUrl: pRow.primary_url || "",
-              folderName: fRow?.name || "",
-              scrapeLayer1Fn: scrapeLayer1,
-              isWafHostFn: isWafHost,
-            });
+            const refPrice = Number(minO?.m || 0);
+            const cat = detectProductCategory(pRow.title, pRow.primary_url || "", fRow?.name || "");
+
+            // 1. PC Ev-IP motoruna bloksuz arama işi at (Akakçe + Hepsiburada + Marka Sitesi) + Worker OCC paralel
+            const [pcJobId, workerFound] = await Promise.all([
+              enqueueJob(env.DB, "find_stores_pc", "pc", {
+                product_id: pid,
+                title: pRow.title,
+                category: cat,
+                ref_price: refPrice,
+                primary_url: pRow.primary_url || "",
+                workspace_id: pRow.workspace_id,
+              }),
+              searchCategoryStores({
+                title: pRow.title,
+                refPrice,
+                primaryUrl: pRow.primary_url || "",
+                folderName: fRow?.name || "",
+                scrapeLayer1Fn: scrapeLayer1,
+                isWafHostFn: isWafHost,
+              }).catch(() => ({ category: cat, matchedOffers: [], wafUrls: [] })),
+            ]);
+
             const nowIso = new Date().toISOString();
-            for (const ofr of found.matchedOffers) {
+            let added = 0;
+            for (const ofr of workerFound.matchedOffers || []) {
               await insertOffer(env.DB, pid, ofr.store_name, ofr.store_name, ofr.price_try, ofr.url, nowIso, ofr);
+              added++;
             }
-            for (const wUrl of found.wafUrls.slice(0, 2)) {
-              await enqueueJob(env.DB, "scrape_offer_url", "brave", { product_id: pid, url: wUrl, workspace_id: pRow.workspace_id });
+
+            // 2. PC Ev-IP arama sonucunu 6.5 sn bekle
+            const waited = pcJobId ? await waitForJob(env.DB, pcJobId, 6500) : null;
+            const candidates = [];
+            if (waited?.status === "done" && waited.result) {
+              for (const ofr of waited.result.offers || []) {
+                if (Number(ofr.price_try || 0) > 0 && ofr.url) {
+                  await insertOffer(env.DB, pid, ofr.store_name || "Mağaza", ofr.seller_name || ofr.store_name || "Mağaza", Number(ofr.price_try), ofr.url, nowIso, ofr);
+                  added++;
+                }
+              }
+              for (const c of waited.result.candidates || []) {
+                if (c.url) candidates.push(c);
+              }
             }
+
             return json({
               ok: true,
-              category: found.category,
-              added: found.matchedOffers.length,
-              queued_waf: Math.min(2, found.wafUrls.length),
+              category: cat,
+              added,
+              candidates: candidates.slice(0, 6),
               message:
-                found.matchedOffers.length > 0
-                  ? `${found.matchedOffers.length} alternatif mağaza bulundu ve bağlandı ✓`
-                  : found.wafUrls.length > 0
-                  ? `${Math.min(2, found.wafUrls.length)} korumalı mağaza Brave kuyruğuna alındı.`
-                  : "Birebir eşleşen başka mağaza bulunamadı; aşağıdan alternatif linki elle bağlayabilirsin.",
+                added > 0
+                  ? `${added} mağaza bulundu ve eklendi ✓${candidates.length ? ` (+${candidates.length} yakın aday)` : ""}`
+                  : candidates.length > 0
+                  ? `${candidates.length} yakın mağaza adayı bulundu — aşağıdan tek tıkla bağlayabilirsin.`
+                  : "Doğrudan eşleşme bulunamadı; PC açıksa tekrar dene veya alternatif linki elle bağla.",
             });
           }
           // v10.1: Aynı Ürüne Alternatif Mağaza Linki Bağla (ör. Hiccup kendi sitesi)

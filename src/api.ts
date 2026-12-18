@@ -636,7 +636,13 @@ export const api = {
   updateSubscription: (id: number, body: { billing_cycle?: string; renewal_date?: string }) =>
     httpJson<{ ok: boolean }>(`/api/subscriptions/${id}`, { method: 'PATCH', body: JSON.stringify(body) }),
   findProductStores: (productId: number) =>
-    httpJson<{ ok: boolean; category: string; added: number; queued_waf: number; message: string }>(
+    httpJson<{
+      ok: boolean;
+      category: string;
+      added: number;
+      candidates?: Array<{ store_name: string; title: string; price_try: number; url: string }>;
+      message: string;
+    }>(
       `/api/products/${productId}/find-stores`,
       { method: 'POST' }
     ),

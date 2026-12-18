@@ -284,6 +284,124 @@ async fn handle_job(client: &reqwest::Client, jid: i64, kind: &str, payload: &se
                 }
             }
         }
+        "find_stores_pc" => {
+            let title = payload["title"].as_str().unwrap_or("").trim();
+            let ref_price = payload["ref_price"].as_f64().unwrap_or(0.0);
+            let category = payload["category"].as_str().unwrap_or("fashion");
+            let primary_url = payload["primary_url"].as_str().unwrap_or("");
+            let exclude_host = reqwest::Url::parse(primary_url)
+                .ok()
+                .and_then(|u| u.host_str().map(|h| h.trim_start_matches("www.").to_lowercase()))
+                .unwrap_or_default();
+
+            let mut offers: Vec<serde_json::Value> = Vec::new();
+            let mut candidates: Vec<serde_json::Value> = Vec::new();
+
+            // 1. PC Ev-IP'sinden Akakçe & TR mağaza araması (teknoloji/ev/kozmetik için harika)
+            if category != "fashion" && title.len() >= 4 {
+                let items = scraper_engine::search_products_tr(title).await;
+                for it in items.into_iter().take(6) {
+                    if it.price_try <= 0.0 || it.url.is_empty() { continue; }
+                    if ref_price > 0.0 && (it.price_try < ref_price * 0.5 || it.price_try > ref_price * 2.0) { continue; }
+                    candidates.push(serde_json::json!({
+                        "store_name": it.store_name,
+                        "title": it.title,
+                        "price_try": it.price_try,
+                        "url": it.url
+                    }));
+                }
+            }
+
+            // 2. PC Ev-IP'sinden DuckDuckGo TR araması (Hepsiburada + markanın kendi sitesi — Cloudflare IP bloku yok!)
+            let clean_q: String = title.chars().take(70).collect();
+            let ddg_url = reqwest::Url::parse_with_params(
+                "https://html.duckduckgo.com/html/",
+                &[("q", format!("{} fiyat", clean_q))],
+            )
+            .map(|u| u.to_string())
+            .unwrap_or_default();
+            if !ddg_url.is_empty() {
+            if let Ok(resp) = client
+                .get(&ddg_url)
+                .header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36")
+                .header("Accept-Language", "tr-TR,tr;q=0.9")
+                .send()
+                .await
+            {
+                if let Ok(html) = resp.text().await {
+                    let re = regex::Regex::new(r#"class="result__a"[^>]*href="([^"]+)"[^>]*>([\s\S]*?)</a>"#).ok();
+                    if let Some(re) = re {
+                        let tag_re = regex::Regex::new(r"<[^>]+>").unwrap();
+                        let mut seen_hosts = std::collections::HashSet::new();
+                        if !exclude_host.is_empty() { seen_hosts.insert(exclude_host.clone()); }
+                        for cap in re.captures_iter(&html).take(12) {
+                            let raw_href = cap.get(1).map(|m| m.as_str()).unwrap_or("");
+                            let raw_title = cap.get(2).map(|m| m.as_str()).unwrap_or("");
+                            let decoded_url = if let Some(pos) = raw_href.find("uddg=") {
+                                let part = &raw_href[pos + 5..];
+                                let end = part.find('&').unwrap_or(part.len());
+                                percent_decode(&part[..end])
+                            } else {
+                                raw_href.to_string()
+                            };
+                            if !decoded_url.starts_with("http") { continue; }
+                            let host = reqwest::Url::parse(&decoded_url)
+                                .ok()
+                                .and_then(|u| u.host_str().map(|h| h.trim_start_matches("www.").to_lowercase()))
+                                .unwrap_or_default();
+                            if host.is_empty() || seen_hosts.contains(&host) { continue; }
+                            if host.contains("google.") || host.contains("youtube.") || host.contains("instagram.") || host.contains("tiktok.") || host.contains("pinterest.") || host.contains("sikayetvar.") {
+                                continue;
+                            }
+                            seen_hosts.insert(host.clone());
+                            let clean_t = tag_re.replace_all(raw_title, "").trim().to_string();
+                            candidates.push(serde_json::json!({
+                                "store_name": host,
+                                "title": clean_t,
+                                "price_try": 0,
+                                "url": decoded_url
+                            }));
+                            if candidates.len() >= 6 { break; }
+                        }
+                    }
+                }
+            }
+            }
+
+            // İlk 2 adaydan açık olanları hızlıca tarayıp doğrudan offers'a ekle
+            for c in candidates.iter().take(2) {
+                let u = c["url"].as_str().unwrap_or("");
+                if u.is_empty() { continue; }
+                if let Ok(sr) = scraper_engine::scrape_product_url(u).await {
+                    if let Some((st, sl, p, offer_u)) = sr
+                        .offers
+                        .iter()
+                        .filter(|o| o.2 > 0.0)
+                        .min_by(|a, b| a.2.partial_cmp(&b.2).unwrap_or(std::cmp::Ordering::Equal))
+                    {
+                        if ref_price == 0.0 || (*p >= ref_price * 0.55 && *p <= ref_price * 1.9) {
+                            offers.push(serde_json::json!({
+                                "store_name": st,
+                                "seller_name": sl,
+                                "price_try": p,
+                                "url": if offer_u.is_empty() { u } else { offer_u.as_str() },
+                                "in_stock": 1,
+                                "stock_status": "in_stock"
+                            }));
+                        }
+                    }
+                }
+            }
+
+            let _ = client
+                .post(&complete_url)
+                .json(&serde_json::json!({
+                    "ok": true,
+                    "result": { "offers": offers, "candidates": candidates }
+                }))
+                .send()
+                .await;
+        }
         "cross_store" => {
             let model = payload["model_code"].as_str().unwrap_or("").trim();
             if model.len() >= 3 {
@@ -325,4 +443,28 @@ async fn handle_job(client: &reqwest::Client, jid: i64, kind: &str, payload: &se
                 .await;
         }
     }
+}
+
+fn percent_decode(s: &str) -> String {
+    let bytes = s.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' && i + 2 < bytes.len() {
+            if let Ok(hex) = std::str::from_utf8(&bytes[i + 1..i + 3]) {
+                if let Ok(val) = u8::from_str_radix(hex, 16) {
+                    out.push(val);
+                    i += 3;
+                    continue;
+                }
+            }
+        } else if bytes[i] == b'+' {
+            out.push(b' ');
+            i += 1;
+            continue;
+        }
+        out.push(bytes[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
 }

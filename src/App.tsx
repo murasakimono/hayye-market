@@ -215,6 +215,7 @@ export default function App() {
   const [altOfferUrlInput, setAltOfferUrlInput] = useState('');
   const [altOfferBusy, setAltOfferBusy] = useState(false);
   const [findStoresBusy, setFindStoresBusy] = useState(false);
+  const [storeCandidates, setStoreCandidates] = useState<Array<{ store_name: string; title: string; price_try: number; url: string }>>([]);
   const [showAllOffers, setShowAllOffers] = useState(false);
   const [showScreenshotFinder, setShowScreenshotFinder] = useState(false);
   const [showCompare, setShowCompare] = useState(false);
@@ -419,6 +420,8 @@ export default function App() {
       setTargetInput(selected.target_price_try ? String(Math.round(selected.target_price_try)) : '');
       setNoteInput(selected.shared_note || '');
       setPersonalNoteInput(selected.personal_note || '');
+      setStoreCandidates([]);
+      setShowAllOffers(false);
       setVaultDraft({
         cargo_company: selected.cargo_company || 'HepsiJet',
         cargo_tracking_no: selected.cargo_tracking_no || '',
@@ -3568,6 +3571,7 @@ export default function App() {
                           setFindStoresBusy(true);
                           try {
                             const r = await api.findProductStores(selected.id);
+                            setStoreCandidates(r.candidates || []);
                             await loadAll();
                             notify(r.message || 'Mağaza taraması tamamlandı.');
                           } catch (e: any) {
@@ -3644,6 +3648,41 @@ export default function App() {
                       >
                         {showAllOffers ? 'Daha az göster' : `Tümünü göster (+${selected.offers.length - 5} mağaza)`}
                       </button>
+                    )}
+                    {/* Yakın Mağaza Adayları (Başlığı farklı olsa bile tek tıkla bağla) */}
+                    {storeCandidates.length > 0 && (
+                      <div className="p-3 rounded-2xl space-y-2" style={{ background: 'rgba(16,185,129,0.08)', border: '1px solid rgba(16,185,129,0.28)' }}>
+                        <div className="text-[11px] font-bold" style={{ color: 'var(--accent)' }}>
+                          🔍 Yakın Mağaza Adayları ({storeCandidates.length}) — Aynı ürünse tek tıkla bağla:
+                        </div>
+                        {storeCandidates.map((c, idx) => (
+                          <div key={idx} className="flex items-center justify-between gap-2 text-xs py-1.5" style={{ borderTop: idx ? '1px solid var(--border)' : 'none' }}>
+                            <div className="min-w-0 flex-1">
+                              <div className="font-semibold truncate">{c.store_name}</div>
+                              <div className="text-[11px] truncate" style={{ color: 'var(--muted)' }}>
+                                {c.title}{c.price_try > 0 ? ` • ${fmtPrice(c.price_try)}` : ''}
+                              </div>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={async () => {
+                                try {
+                                  const r = await api.addProductOfferUrl(selected.id, c.url);
+                                  setStoreCandidates((prev) => prev.filter((x) => x.url !== c.url));
+                                  await loadAll();
+                                  notify(r.message || `${c.store_name} bağlandı ✓`);
+                                } catch (e: any) {
+                                  notify(e?.message || 'Bağlanamadı');
+                                }
+                              }}
+                              className="px-2.5 py-1 rounded-lg text-[11px] font-bold cursor-pointer shrink-0"
+                              style={{ background: 'var(--accent)', color: 'var(--accent-ink)' }}
+                            >
+                              + Bağla
+                            </button>
+                          </div>
+                        ))}
+                      </div>
                     )}
                     {/* Manuel Alternatif Mağaza Linki Bağlama (ör. markanın kendi sitesi) */}
                     <div className="flex gap-2 pt-1">
