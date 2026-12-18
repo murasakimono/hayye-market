@@ -16,8 +16,9 @@ import { refreshMarketNews, refreshIpoRunway, refreshFundamentals } from "./mark
 import { generateMorningBrief, evaluateMatureOutcomes, maybeAutoTuneWeights } from "./market/v92.js";
 import { detectStockFromHtml, detectProductCategory, searchCategoryStores, isStrictProductMatch } from "./store_matcher.js";
 import { extractPlatformSizesAndColors, handleBoutiquesRoute } from "./boutiques.js";
+import { handlePublicV105Routes, handleAuthedV105Routes, checkRateAlerts } from "./v10_5.js";
 
-const VERSION = "10.4.0";
+const VERSION = "10.5.0";
 
 // #2.3 D1 tabanlı başarısız giriş deneme sınırı (sadece yanlış şifre sayılır, doğru girişte sıfırlanır)
 async function isLoginBlocked(db, ip) {
@@ -979,6 +980,9 @@ async function listProducts(db, user) {
       model_code: p.model_code || extractModelCode(p.title),
       wish_tag: p.wish_tag || "",
       personal_note: p.personal_note || "",
+      display_name: p.display_name || "",
+      gift_reserved_by: Number(p.workspace_id || 1) === Number(user?.id || 0) ? null : (p.gift_reserved_by || null),
+      low_stock_days: p.low_stock_since ? Math.max(0, Math.floor((Date.now() - Date.parse(p.low_stock_since)) / 86400_000)) : 0,
       color_variants: colorVariants,
       list_price_try: p.list_price_try != null ? Number(p.list_price_try) : null,
       desire_score: Math.max(1, Math.min(5, Number(p.desire_score ?? 3))),
@@ -1406,6 +1410,29 @@ async function upsertProduct(db, data, env = null) {
       stock_status: effStockStatus,
       stock_note,
     });
+    // F-1.6: Sahte aciliyet takibi ("Son 2 ürün" kaç gündür aynı kalıyor?)
+    if (effStockStatus === "low_stock") {
+      await db.prepare("UPDATE products SET low_stock_since = COALESCE(low_stock_since, ?1) WHERE id = ?2").bind(now, pid).run().catch(() => null);
+    } else if (effStockStatus === "in_stock") {
+      await db.prepare("UPDATE products SET low_stock_since = NULL WHERE id = ?1").bind(pid).run().catch(() => null);
+    }
+    // F-4.11: Yeni giyim/ayakkabı ürününde kişisel beden profilinden otomatik watch_size ata
+    if (!existing?.id) {
+      try {
+        const sp = await db.prepare("SELECT top_size, bottom_size, shoe_size FROM user_size_profile WHERE user_id = ?1").bind(workspace_id).first();
+        if (sp) {
+          const lowT = `${cleanTitle} ${primary_url}`.toLowerCase();
+          const autoSz = /ayakkabı|sneaker|bot|loafer|nike|adidas|lntstep|wunder/.test(lowT)
+            ? sp.shoe_size
+            : /pantolon|jean|şort|etek|eşofman altı/.test(lowT)
+            ? sp.bottom_size
+            : /tişört|tshirt|kazak|hoodie|sweat|gömlek|ceket|mont|bluz|hırka/.test(lowT)
+            ? sp.top_size
+            : "";
+          if (autoSz) await db.prepare("UPDATE products SET watch_size = ?1 WHERE id = ?2 AND (watch_size IS NULL OR watch_size = '')").bind(autoSz, pid).run();
+        }
+      } catch {}
+    }
     // Y1: Tek birleşik bildirim hattı (çift gönderim yok!) + alert_state geçiş ve 24s soğuma koruması
     if (prevStockStatus === "out_of_stock" && effStockStatus !== "out_of_stock") {
       if (await shouldSendProductAlert(db, pid, "stock_back", effStockStatus, 24)) {
@@ -1470,6 +1497,34 @@ export default {
         return json({ ok: true, app: "Hayye Market", version: VERSION, mode: "cloudflare-d1", domain: PUBLIC_ORIGIN });
       }
       if (method === "GET" && path === "/api/rates") return json(await fetchMarketRates(env.DB));
+      // Faz 3 public uçlar: .ics takvim dosyası (F-2.4) ve iPhone Kestirme ekleme (F-1.20)
+      const pub105 = await handlePublicV105Routes(request, env, path, method, json, async (uRow, targetUrl, folderId, note) => {
+        const rates = await fetchMarketRates(env.DB);
+        const l1 = !isWafHost(targetUrl) ? await scrapeLayer1(targetUrl).catch(() => null) : null;
+        if (l1?.ok && l1.price_try > 0) {
+          const pid = await upsertProduct(env.DB, {
+            workspace_id: uRow.id, added_by: uRow.display_name, folder_id: folderId,
+            title: l1.title, image_url: l1.image_url, primary_url: targetUrl,
+            store_name: l1.store_name, seller_name: l1.store_name, price_try: l1.price_try,
+            usd_rate: rates.usd_try, source: l1.source, sizes: l1.sizes, color_variants: l1.color_variants,
+            in_stock: l1.in_stock ?? 1, stock_status: l1.stock_status || "in_stock", stock_note: l1.stock_note || "",
+            personal_note: note,
+          }, env);
+          return { id: pid, title: l1.title, price_try: l1.price_try };
+        }
+        const host = new URL(targetUrl).hostname.replace(/^www\./, "");
+        const targetWorker = isWafHost(targetUrl) ? "brave" : "pc";
+        const pid = await upsertProduct(env.DB, {
+          workspace_id: uRow.id, added_by: uRow.display_name, folder_id: folderId,
+          title: `${host} — taranıyor...`, image_url: "", primary_url: targetUrl,
+          store_name: host, seller_name: host, price_try: 0, usd_rate: rates.usd_try,
+          source: "queued", scrape_status: targetWorker === "brave" ? "waiting_brave" : "waiting_pc",
+          scrape_source: targetWorker, personal_note: note,
+        }, env);
+        await enqueueJob(env.DB, "refresh_product", targetWorker, { product_id: pid, folder_id: folderId, url: targetUrl, title: host, workspace_id: uRow.id });
+        return { id: pid, queued: true };
+      });
+      if (pub105) return pub105;
       if (method === "GET" && path === "/api/health-status") {
         const u = await getCurrentUser(request, env.DB);
         if (!u && !isWorkerAuthorized(request, env)) {
@@ -1839,6 +1894,8 @@ export default {
           const bRes = await handleBoutiquesRoute(request, env, path, method, activeUser, json);
           if (bRes) return bRes;
         }
+        const v105Res = await handleAuthedV105Routes(request, env, path, method, activeUser, visibleWs, json);
+        if (v105Res) return v105Res;
         // Y4: Asenkron mağaza arama / PC iş durumu sorgusu (GET /api/jobs/:id)
         if (method === "GET" && path.startsWith("/api/jobs/")) {
           const jid = Number(path.split("/").pop());
@@ -2612,6 +2669,7 @@ export default {
     try {
       const r = await fetchMarketRates(env.DB);
       if (r?.usd_try > 0) usdRate = r.usd_try;
+      await checkRateAlerts(env.DB, r, sendUserNtfy, env);
     } catch {}
     try { await refreshTelegramChannels(env.DB); } catch {}
     // 2. Workers Paid Toplu Paralel Fiyat Nöbeti (V1 alarmlar + V2 tekrarsız geçmiş + V11 duplike job önleme)

@@ -683,4 +683,27 @@ export const api = {
     httpJson<{ ok: boolean; platform?: string; items: any[]; error?: string }>(
       `/api/boutiques/preview?url=${encodeURIComponent(url)}`
     ),
+  getShortcutKey: () => httpJson<{ ok: boolean; api_key: string; endpoint: string }>('/api/shortcut-key'),
+  rotateShortcutKey: () => httpJson<{ ok: boolean; api_key: string; endpoint: string }>('/api/shortcut-key', { method: 'POST' }),
+  getSizeProfile: () => httpJson<{ ok: boolean; profile: { top_size: string; bottom_size: string; shoe_size: string } }>('/api/profile/sizes'),
+  saveSizeProfile: (p: { top_size: string; bottom_size: string; shoe_size: string }) =>
+    httpJson<{ ok: boolean }>('/api/profile/sizes', { method: 'POST', body: JSON.stringify(p) }),
+  getSharedBudgets: () => httpJson<{ ok: boolean; budgets: any[] }>('/api/budgets'),
+  addSharedBudget: (p: { title: string; target_try: number; folder_id?: number | null }) =>
+    httpJson<{ ok: boolean; id: number }>('/api/budgets', { method: 'POST', body: JSON.stringify(p) }),
+  deleteSharedBudget: (id: number) => httpJson<{ ok: boolean }>(`/api/budgets/${id}`, { method: 'DELETE' }),
+  getRateAlerts: () => httpJson<{ ok: boolean; alerts: any[] }>('/api/rate-alerts'),
+  addRateAlert: (p: { asset: 'USD' | 'EUR' | 'GOLD'; direction: 'above' | 'below'; threshold: number }) =>
+    httpJson<{ ok: boolean; id: number }>('/api/rate-alerts', { method: 'POST', body: JSON.stringify(p) }),
+  deleteRateAlert: (id: number) => httpJson<{ ok: boolean }>(`/api/rate-alerts/${id}`, { method: 'DELETE' }),
+  getNotificationCenter: () => httpJson<{ ok: boolean; items: any[] }>('/api/notifications/center'),
+  getUnifiedCalendar: () => httpJson<{ ok: boolean; items: any[] }>('/api/calendar/unified'),
+  getGameDeals: () => httpJson<{ ok: boolean; freebies: any[]; steam_deals: any[] }>('/api/deals/games'),
+  renameProduct: (productId: number, display_name: string) =>
+    httpJson<{ ok: boolean; display_name: string }>(`/api/products/${productId}/rename`, {
+      method: 'POST',
+      body: JSON.stringify({ display_name }),
+    }),
+  toggleGiftReserve: (productId: number) =>
+    httpJson<{ ok: boolean; reserved: boolean }>(`/api/products/${productId}/gift-reserve`, { method: 'POST' }),
 };

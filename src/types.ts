@@ -140,6 +140,9 @@ export interface ProductDetail {
   tracked_sizes: string;
   sizes: SizeVariant[];
   color_variants?: ColorVariant[];
+  display_name?: string;
+  gift_reserved_by?: number | null;
+  low_stock_days?: number;
   quick_checkout_url: string | null;
   unit_price: UnitPriceInfo | null;
   best_new_try: number;

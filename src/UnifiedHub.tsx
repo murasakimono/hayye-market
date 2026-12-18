@@ -1,0 +1,345 @@
+import React, { useEffect, useState } from 'react';
+import { Bell, Calendar, Copy, ExternalLink, Gamepad2, Ruler, Smartphone, Trash2, Wallet, X } from 'lucide-react';
+import { api } from './api';
+
+interface Props {
+  folders: Array<{ id: number; name: string }>;
+  onClose: () => void;
+  onToast: (msg: string) => void;
+  initialTab?: 'calendar' | 'alerts' | 'games' | 'budgets' | 'profile' | 'shortcut';
+}
+
+export const UnifiedHub: React.FC<Props> = ({ folders, onClose, onToast, initialTab = 'calendar' }) => {
+  const [tab, setTab] = useState(initialTab);
+  const [calItems, setCalItems] = useState<any[]>([]);
+  const [notifs, setNotifs] = useState<any[]>([]);
+  const [freebies, setFreebies] = useState<any[]>([]);
+  const [steamDeals, setSteamDeals] = useState<any[]>([]);
+  const [budgets, setBudgets] = useState<any[]>([]);
+  const [bTitle, setBTitle] = useState('');
+  const [bTarget, setBTarget] = useState('');
+  const [bFolder, setBFolder] = useState<string>('');
+  const [sizeProf, setSizeProf] = useState({ top_size: '', bottom_size: '', shoe_size: '' });
+  const [rateAlerts, setRateAlerts] = useState<any[]>([]);
+  const [raAsset, setRaAsset] = useState<'GOLD' | 'USD' | 'EUR'>('GOLD');
+  const [raDir, setRaDir] = useState<'below' | 'above'>('below');
+  const [raThresh, setRaThresh] = useState('');
+  const [shortcut, setShortcut] = useState<{ api_key: string; endpoint: string } | null>(null);
+  const [loading, setLoading] = useState(false);
+
+  const loadTab = async (t: string) => {
+    setLoading(true);
+    try {
+      if (t === 'calendar') {
+        const r = await api.getUnifiedCalendar();
+        setCalItems(r.items || []);
+      } else if (t === 'alerts') {
+        const r = await api.getNotificationCenter();
+        setNotifs(r.items || []);
+      } else if (t === 'games') {
+        const r = await api.getGameDeals();
+        setFreebies(r.freebies || []);
+        setSteamDeals(r.steam_deals || []);
+      } else if (t === 'budgets') {
+        const r = await api.getSharedBudgets();
+        setBudgets(r.budgets || []);
+      } else if (t === 'profile') {
+        const [sp, ra] = await Promise.all([api.getSizeProfile(), api.getRateAlerts()]);
+        setSizeProf(sp.profile || { top_size: '', bottom_size: '', shoe_size: '' });
+        setRateAlerts(ra.alerts || []);
+      } else if (t === 'shortcut') {
+        const r = await api.getShortcutKey();
+        setShortcut({ api_key: r.api_key, endpoint: r.endpoint });
+      }
+    } catch (e: any) {
+      onToast(String(e?.message || 'Yüklenemedi'));
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    loadTab(tab);
+  }, [tab]);
+
+  const tabs = [
+    { id: 'calendar', label: 'Takvim', icon: Calendar },
+    { id: 'alerts', label: 'Bildirimler', icon: Bell },
+    { id: 'games', label: 'Oyunlar', icon: Gamepad2 },
+    { id: 'budgets', label: 'Bütçe', icon: Wallet },
+    { id: 'profile', label: 'Beden & Kur', icon: Ruler },
+    { id: 'shortcut', label: 'iOS Kestirme', icon: Smartphone },
+  ] as const;
+
+  return (
+    <div
+      className="fixed inset-0 z-50 bg-black/70 backdrop-blur-md flex items-center justify-center p-3 sm:p-6"
+      onClick={onClose}
+    >
+      <div
+        className="w-full max-w-3xl max-h-[88vh] rounded-3xl overflow-hidden flex flex-col shadow-2xl"
+        style={{ background: 'var(--surface-solid)', border: '1px solid var(--border)' }}
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="px-5 py-4 flex items-center justify-between" style={{ borderBottom: '1px solid var(--border)' }}>
+          <div className="font-bold text-sm sm:text-base">✦ Hayye Merkez — Takvim, Bildirim, Oyun & Kestirme</div>
+          <button onClick={onClose} className="p-1.5 rounded-full cursor-pointer" style={{ background: 'var(--surface-2)' }}>
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+
+        <div className="px-4 py-2.5 flex items-center gap-1.5 overflow-x-auto no-scrollbar" style={{ borderBottom: '1px solid var(--border)' }}>
+          {tabs.map((t) => {
+            const Icon = t.icon;
+            const act = tab === t.id;
+            return (
+              <button
+                key={t.id}
+                onClick={() => setTab(t.id)}
+                className="px-3 py-1.5 rounded-full text-xs font-semibold flex items-center gap-1.5 shrink-0 cursor-pointer"
+                style={{
+                  background: act ? 'var(--accent)' : 'var(--surface-2)',
+                  color: act ? 'var(--accent-ink)' : 'var(--muted)',
+                }}
+              >
+                <Icon className="w-3.5 h-3.5" />
+                {t.label}
+              </button>
+            );
+          })}
+        </div>
+
+        <div className="p-5 overflow-y-auto flex-1 space-y-4">
+          {loading && <div className="text-xs text-center py-8" style={{ color: 'var(--muted)' }}>Yükleniyor...</div>}
+
+          {/* 1. Birleşik Takvim */}
+          {!loading && tab === 'calendar' && (
+            <div className="space-y-2.5">
+              {calItems.length === 0 ? (
+                <div className="text-xs text-center py-8" style={{ color: 'var(--muted)' }}>Yaklaşan takvim kaydı yok.</div>
+              ) : (
+                calItems.map((it, i) => (
+                  <div key={i} className="p-3 rounded-2xl flex items-center justify-between gap-3" style={{ background: 'var(--surface-2)', border: '1px solid var(--border)' }}>
+                    <div className="min-w-0">
+                      <div className="text-xs font-semibold truncate">{it.icon} {it.title}</div>
+                      <div className="text-[11px] mt-0.5" style={{ color: 'var(--muted)' }}>{it.date} · {it.subtitle}</div>
+                    </div>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      {it.ics_url && (
+                        <button
+                          onClick={() => api.openExternal(`https://hayyemarket.com${it.ics_url}`)}
+                          className="px-2.5 py-1 rounded-lg text-[10.5px] font-semibold cursor-pointer"
+                          style={{ background: 'var(--accent)', color: 'var(--accent-ink)' }}
+                        >
+                          .ics Takvim
+                        </button>
+                      )}
+                      {it.url && (
+                        <button onClick={() => api.openExternal(it.url)} className="p-1.5 rounded-lg cursor-pointer" style={{ background: 'var(--bg)' }}>
+                          <ExternalLink className="w-3.5 h-3.5" />
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                ))
+              )}
+            </div>
+          )}
+
+          {/* 2. Bildirim Merkezi */}
+          {!loading && tab === 'alerts' && (
+            <div className="space-y-2">
+              {notifs.length === 0 ? (
+                <div className="text-xs text-center py-8" style={{ color: 'var(--muted)' }}>Henüz kaydedilmiş bildirim geçmişi yok.</div>
+              ) : (
+                notifs.map((n) => (
+                  <div key={n.id} className="p-3 rounded-2xl space-y-0.5" style={{ background: 'var(--surface-2)', border: '1px solid var(--border)' }}>
+                    <div className="flex items-center justify-between gap-2 text-xs font-semibold">
+                      <span>{n.title || 'Bildirim'}</span>
+                      <span className="text-[10px] font-mono-num" style={{ color: 'var(--muted)' }}>{String(n.created_at || '').slice(0, 16).replace('T', ' ')}</span>
+                    </div>
+                    <div className="text-[11.5px]" style={{ color: 'var(--muted)' }}>{n.body}</div>
+                  </div>
+                ))
+              )}
+            </div>
+          )}
+
+          {/* 3. Canlı Oyun Fırsatları (GamerPower + CheapShark) */}
+          {!loading && tab === 'games' && (
+            <div className="space-y-4">
+              {freebies.length > 0 && (
+                <div className="space-y-2">
+                  <div className="text-xs font-bold" style={{ color: 'var(--accent)' }}>🎁 Ücretsiz Oyunlar & Eşantiyonlar (GamerPower)</div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                    {freebies.map((g) => (
+                      <div key={g.id} onClick={() => api.openExternal(g.url)} className="p-2.5 rounded-2xl flex items-center gap-3 cursor-pointer" style={{ background: 'var(--surface-2)', border: '1px solid var(--border)' }}>
+                        {g.image_url && <img src={g.image_url} alt="" className="w-16 h-12 rounded-lg object-cover shrink-0" />}
+                        <div className="min-w-0 flex-1">
+                          <div className="text-xs font-semibold truncate">{g.title}</div>
+                          <div className="text-[10.5px]" style={{ color: 'var(--muted)' }}>{g.platform} · <span style={{ color: 'var(--accent)' }}>Ücretsiz ({g.worth})</span></div>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+              {steamDeals.length > 0 && (
+                <div className="space-y-2">
+                  <div className="text-xs font-bold">🔥 Steam Büyük İndirimler (CheapShark · TL Karşılığı)</div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                    {steamDeals.map((d) => (
+                      <div key={d.id} onClick={() => api.openExternal(d.url)} className="p-2.5 rounded-2xl flex items-center gap-3 cursor-pointer" style={{ background: 'var(--surface-2)', border: '1px solid var(--border)' }}>
+                        {d.image_url && <img src={d.image_url} alt="" className="w-16 h-12 rounded-lg object-cover shrink-0" />}
+                        <div className="min-w-0 flex-1">
+                          <div className="text-xs font-semibold truncate">{d.title}</div>
+                          <div className="text-[11px] font-mono-num">
+                            <strong style={{ color: 'var(--accent)' }}>~{d.price_try} ₺</strong>{' '}
+                            <span style={{ color: 'var(--muted)' }}>(-%{d.discount_pct})</span>
+                          </div>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* 4. Ortak Hedef Bütçeleri */}
+          {!loading && tab === 'budgets' && (
+            <div className="space-y-4">
+              <form
+                onSubmit={async (e) => {
+                  e.preventDefault();
+                  if (!bTitle.trim() || !Number(bTarget)) return;
+                  await api.addSharedBudget({ title: bTitle.trim(), target_try: Number(bTarget), folder_id: bFolder ? Number(bFolder) : null });
+                  setBTitle(''); setBTarget(''); setBFolder('');
+                  onToast('Hedef bütçe eklendi ✓');
+                  await loadTab('budgets');
+                }}
+                className="grid grid-cols-1 sm:grid-cols-4 gap-2"
+              >
+                <input value={bTitle} onChange={(e) => setBTitle(e.target.value)} placeholder="Örn. Mutfak Kurulumu" className="px-3 py-2 rounded-xl text-xs" style={{ background: 'var(--surface-2)', border: '1px solid var(--border)' }} required />
+                <input value={bTarget} onChange={(e) => setBTarget(e.target.value)} type="number" placeholder="Hedef ₺ (30000)" className="px-3 py-2 rounded-xl text-xs" style={{ background: 'var(--surface-2)', border: '1px solid var(--border)' }} required />
+                <select value={bFolder} onChange={(e) => setBFolder(e.target.value)} className="px-3 py-2 rounded-xl text-xs" style={{ background: 'var(--surface-2)', border: '1px solid var(--border)' }}>
+                  <option value="">Tüm Ürünler</option>
+                  {folders.map((f) => <option key={f.id} value={f.id}>{f.name}</option>)}
+                </select>
+                <button type="submit" className="px-3 py-2 rounded-xl text-xs font-bold cursor-pointer" style={{ background: 'var(--accent)', color: 'var(--accent-ink)' }}>+ Bütçe Ekle</button>
+              </form>
+              <div className="space-y-2.5">
+                {budgets.map((b) => (
+                  <div key={b.id} className="p-3.5 rounded-2xl space-y-2" style={{ background: 'var(--surface-2)', border: '1px solid var(--border)' }}>
+                    <div className="flex items-center justify-between text-xs font-semibold">
+                      <span>🏠 {b.title}</span>
+                      <div className="flex items-center gap-2 font-mono-num">
+                        <span>{Number(b.planned_try).toLocaleString('tr-TR')} / {Number(b.target_try).toLocaleString('tr-TR')} ₺ (%{b.pct})</span>
+                        <button onClick={async () => { await api.deleteSharedBudget(b.id); await loadTab('budgets'); }} className="text-rose-400 cursor-pointer"><Trash2 className="w-3.5 h-3.5" /></button>
+                      </div>
+                    </div>
+                    <div className="w-full h-2 rounded-full overflow-hidden" style={{ background: 'var(--bg)' }}>
+                      <div className="h-full rounded-full" style={{ width: `${Math.min(100, b.pct)}%`, background: b.pct > 95 ? '#F43F5E' : 'var(--accent)' }} />
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {/* 5. Kişisel Beden Profili + Altın/Döviz Alarmları */}
+          {!loading && tab === 'profile' && (
+            <div className="space-y-5">
+              <div className="p-4 rounded-2xl space-y-3" style={{ background: 'var(--surface-2)', border: '1px solid var(--border)' }}>
+                <div className="text-xs font-bold">📏 Kişisel Beden Profilim (Yeni ürün eklenince otomatik izlenir)</div>
+                <div className="grid grid-cols-3 gap-2">
+                  <input value={sizeProf.top_size} onChange={(e) => setSizeProf({ ...sizeProf, top_size: e.target.value })} placeholder="Üst (ör. L)" className="px-3 py-2 rounded-xl text-xs" style={{ background: 'var(--bg)', border: '1px solid var(--border)' }} />
+                  <input value={sizeProf.bottom_size} onChange={(e) => setSizeProf({ ...sizeProf, bottom_size: e.target.value })} placeholder="Alt (ör. 32 / M)" className="px-3 py-2 rounded-xl text-xs" style={{ background: 'var(--bg)', border: '1px solid var(--border)' }} />
+                  <input value={sizeProf.shoe_size} onChange={(e) => setSizeProf({ ...sizeProf, shoe_size: e.target.value })} placeholder="Ayakkabı (ör. 43)" className="px-3 py-2 rounded-xl text-xs" style={{ background: 'var(--bg)', border: '1px solid var(--border)' }} />
+                </div>
+                <button
+                  onClick={async () => { await api.saveSizeProfile(sizeProf); onToast('Beden profilin kaydedildi ✓'); }}
+                  className="px-4 py-1.5 rounded-xl text-xs font-bold cursor-pointer"
+                  style={{ background: 'var(--accent)', color: 'var(--accent-ink)' }}
+                >
+                  Profili Kaydet
+                </button>
+              </div>
+
+              <div className="p-4 rounded-2xl space-y-3" style={{ background: 'var(--surface-2)', border: '1px solid var(--border)' }}>
+                <div className="text-xs font-bold">💰 Altın / Dolar / Euro Eşik Alarmı (ntfy)</div>
+                <div className="flex flex-wrap gap-2">
+                  <select value={raAsset} onChange={(e) => setRaAsset(e.target.value as any)} className="px-3 py-2 rounded-xl text-xs" style={{ background: 'var(--bg)', border: '1px solid var(--border)' }}>
+                    <option value="GOLD">Gram Altın (₺)</option>
+                    <option value="USD">Dolar (₺)</option>
+                    <option value="EUR">Euro (₺)</option>
+                  </select>
+                  <select value={raDir} onChange={(e) => setRaDir(e.target.value as any)} className="px-3 py-2 rounded-xl text-xs" style={{ background: 'var(--bg)', border: '1px solid var(--border)' }}>
+                    <option value="below">Altına inince</option>
+                    <option value="above">Üstüne çıkınca</option>
+                  </select>
+                  <input type="number" step="0.1" value={raThresh} onChange={(e) => setRaThresh(e.target.value)} placeholder="Eşik ₺" className="px-3 py-2 rounded-xl text-xs w-28" style={{ background: 'var(--bg)', border: '1px solid var(--border)' }} />
+                  <button
+                    onClick={async () => {
+                      if (!Number(raThresh)) return;
+                      await api.addRateAlert({ asset: raAsset, direction: raDir, threshold: Number(raThresh) });
+                      setRaThresh('');
+                      onToast('Kur alarmı eklendi ✓');
+                      await loadTab('profile');
+                    }}
+                    className="px-4 py-2 rounded-xl text-xs font-bold cursor-pointer"
+                    style={{ background: 'var(--accent)', color: 'var(--accent-ink)' }}
+                  >
+                    + Alarm Kur
+                  </button>
+                </div>
+                <div className="space-y-1.5">
+                  {rateAlerts.map((a) => (
+                    <div key={a.id} className="px-3 py-2 rounded-xl flex items-center justify-between text-xs" style={{ background: 'var(--bg)' }}>
+                      <span>{a.asset} {a.direction === 'above' ? '≥' : '≤'} <strong>{a.threshold} ₺</strong> {a.triggered ? '✓ Tetiklendi' : ''}</span>
+                      <button onClick={async () => { await api.deleteRateAlert(a.id); await loadTab('profile'); }} className="text-rose-400 cursor-pointer"><Trash2 className="w-3.5 h-3.5" /></button>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* 6. iPhone Safari Kestirme (F-1.20) */}
+          {!loading && tab === 'shortcut' && shortcut && (
+            <div className="p-4 rounded-2xl space-y-3" style={{ background: 'var(--surface-2)', border: '1px solid var(--border)' }}>
+              <div className="text-xs font-bold">⚡ iPhone / iPad Safari Paylaş Menüsü — "Hayye'ye Ekle" Kestirmesi</div>
+              <div className="text-[11.5px] leading-relaxed" style={{ color: 'var(--muted)' }}>
+                Apple <strong>Kestirmeler (Shortcuts)</strong> uygulamasında yeni kestirme aç → "Paylaş Sayfasında Göster"i aç (yalnız URL) → <strong>URL İçeriğini Al (POST · JSON)</strong> ekle:
+              </div>
+              <div className="space-y-2 text-xs font-mono-num">
+                <div className="p-2.5 rounded-xl flex items-center justify-between gap-2" style={{ background: 'var(--bg)' }}>
+                  <span className="truncate">URL: {shortcut.endpoint}</span>
+                  <button onClick={() => { navigator.clipboard.writeText(shortcut.endpoint); onToast('Endpoint kopyalandı'); }} className="p-1 cursor-pointer"><Copy className="w-3.5 h-3.5" /></button>
+                </div>
+                <div className="p-2.5 rounded-xl flex items-center justify-between gap-2" style={{ background: 'var(--bg)' }}>
+                  <span className="truncate">Header X-Shortcut-Key: {shortcut.api_key}</span>
+                  <button onClick={() => { navigator.clipboard.writeText(shortcut.api_key); onToast('Anahtar kopyalandı'); }} className="p-1 cursor-pointer"><Copy className="w-3.5 h-3.5" /></button>
+                </div>
+                <div className="p-2.5 rounded-xl" style={{ background: 'var(--bg)' }}>
+                  JSON Gövde: {`{"url": "<Kestirme Girişi>"}`}
+                </div>
+              </div>
+              <button
+                onClick={async () => {
+                  const r = await api.rotateShortcutKey();
+                  setShortcut({ api_key: r.api_key, endpoint: r.endpoint });
+                  onToast('Kestirme anahtarı yenilendi ✓');
+                }}
+                className="px-3.5 py-1.5 rounded-xl text-xs font-semibold cursor-pointer"
+                style={{ background: 'var(--bg)', border: '1px solid var(--border)' }}
+              >
+                Anahtarı Yenile
+              </button>
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+};

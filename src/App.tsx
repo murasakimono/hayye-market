@@ -45,6 +45,7 @@ import {
 } from 'lucide-react';
 import { api, isTauri } from './api';
 import { BoutiquesView } from './BoutiquesView';
+import { UnifiedHub } from './UnifiedHub';
 import { AuthGate } from './components/AuthGate';
 import { CompareModal } from './components/CompareModal';
 import { GamesHub } from './components/GamesHub';
@@ -600,6 +601,8 @@ export default function App() {
   };
 
   const [stageVisibleCount, setStageVisibleCount] = useState(20);
+  const [showUnifiedHub, setShowUnifiedHub] = useState(false);
+  const [renameDraft, setRenameDraft] = useState('');
   const top5Drops = useMemo(
     () => [...discoverItems].filter((d) => Math.round(d.drop_pct || 0) > 0).sort((a, b) => b.drop_pct - a.drop_pct).slice(0, 5),
     [discoverItems]
@@ -1247,6 +1250,17 @@ export default function App() {
               <Sparkles className="w-3.5 h-3.5" style={{ color: showSecretOnly ? 'var(--accent-ink)' : 'var(--accent)' }} />
               <span className="hidden lg:inline">{showSecretOnly ? 'Gizli Hediye' : 'Araçlar'}</span>
               <span className="text-[10px] font-mono-num opacity-65">⌘K</span>
+            </button>
+
+            {/* F-11.1 / F-6.1 / K-4.5 Hayye Merkez (Takvim, Bildirim, Oyun, Bütçe, iOS Kestirme) */}
+            <button
+              type="button"
+              onClick={() => setShowUnifiedHub(true)}
+              title="Birleşik Takvim, Bildirim Merkezi, Oyun Fırsatları, Ortak Bütçe & iPhone Kestirme"
+              className="w-8 h-8 sm:w-9 sm:h-9 rounded-full flex items-center justify-center cursor-pointer transition"
+              style={{ background: 'var(--surface-2)', border: '1px solid var(--border)', color: 'var(--accent)' }}
+            >
+              <Calendar className="w-4 h-4" />
             </button>
 
             {/* Quick Guide Button (?) */}
@@ -2145,6 +2159,14 @@ export default function App() {
                             style={{ background: 'var(--accent)', color: 'var(--accent-ink)' }}
                           >
                             <Zap className="w-3 h-3" /> Bilet Ekranı
+                          </button>
+                          <button
+                            onClick={() => api.openExternal(`https://hayyemarket.com/api/events/${encodeURIComponent(ev.id)}/ics`)}
+                            className="py-2 px-2.5 rounded-xl text-[11px] font-semibold cursor-pointer transition"
+                            style={{ background: 'var(--surface-2)', color: 'var(--ink)', border: '1px solid var(--border)' }}
+                            title="Apple Takvim / Google Takvim (.ics)"
+                          >
+                            📅
                           </button>
                           <button
                             onClick={() => handleEventVote(ev.id, 'metehan', ev.vote_metehan, !ev.ticket_bought)}
@@ -3166,6 +3188,54 @@ export default function App() {
                             ))}
                           </div>
                         </div>
+                      )}
+                      {/* F-1.6 Sahte Aciliyet Uyarısı + F-1.7 Kısa Ad + F-4.1 Gizli Hediye Ayırma */}
+                      {Number(selected.low_stock_days || 0) >= 3 && (
+                        <div className="px-3.5 py-2.5 rounded-2xl text-[11px] font-semibold bg-amber-500/15 text-amber-300 border border-amber-400/35">
+                          ⚠️ Sahte Aciliyet Uyarısı: Mağaza bu üründe {selected.low_stock_days} gündür sürekli “az stok” gösteriyor.
+                        </div>
+                      )}
+                      <div className="flex gap-1.5">
+                        <input
+                          type="text"
+                          value={renameDraft}
+                          onChange={(e) => setRenameDraft(e.target.value)}
+                          placeholder={selected.display_name || 'Kısa özel ad ver (ör. Lacivert Kazak)...'}
+                          className="flex-1 px-3 py-1.5 rounded-xl text-[11px]"
+                          style={{ background: 'var(--surface-2)', border: '1px solid var(--border)' }}
+                        />
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            await api.renameProduct(selected.id, renameDraft);
+                            setRenameDraft('');
+                            await loadAll();
+                            notify('Kısa ad kaydedildi ✓');
+                          }}
+                          className="px-3 py-1.5 rounded-xl text-[11px] font-bold cursor-pointer"
+                          style={{ background: 'var(--surface-2)', border: '1px solid var(--border)', color: 'var(--accent)' }}
+                        >
+                          Adlandır
+                        </button>
+                      </div>
+                      {Number(selected.workspace_id || 1) !== Number(currentUser.id) && (
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            const r = await api.toggleGiftReserve(selected.id);
+                            await loadAll();
+                            notify(r.reserved ? '🎁 Gizli hediye olarak ayırdın (ürün sahibi görmez)!' : 'Hediye işareti kaldırıldı.');
+                          }}
+                          className="w-full py-2 px-3 rounded-2xl text-[11px] font-semibold flex items-center justify-center gap-1.5 cursor-pointer"
+                          style={{
+                            background: selected.gift_reserved_by ? 'rgba(236,72,153,0.18)' : 'var(--surface-2)',
+                            border: `1px solid ${selected.gift_reserved_by ? 'rgba(236,72,153,0.45)' : 'var(--border)'}`,
+                            color: selected.gift_reserved_by ? '#f472b6' : 'var(--muted)',
+                          }}
+                        >
+                          <Gift className="w-3.5 h-3.5" />
+                          {selected.gift_reserved_by ? '🎁 Hediye İçin Ayırdın (Sahibi Görmez)' : '🎁 Gizli Hediye Olarak Ayır'}
+                        </button>
                       )}
                       <SizeChartPanel
                         title={selected.title}
@@ -4404,6 +4474,7 @@ export default function App() {
               </div>
               <div className="grid grid-cols-2 gap-2.5">
                 {[
+                  { label: 'Hayye Merkez (Takvim/Oyun)', icon: Calendar, run: () => setShowUnifiedHub(true) },
                   { label: 'Butikler & Mağazalar', icon: Store, run: () => setActiveTab('boutiques') },
                   { label: 'Sahne & Bilet', icon: Ticket, run: () => setActiveTab('stage') },
                   { label: 'Oyun Salonu (100₺)', icon: Gamepad2, run: () => setActiveTab('games') },
@@ -4439,8 +4510,12 @@ export default function App() {
         )}
       </AnimatePresence>
 
+      {showUnifiedHub && (
+        <UnifiedHub folders={folders} onClose={() => setShowUnifiedHub(false)} onToast={notify} />
+      )}
+
       {/* v9.3 + A2: Hayye Canlı Monogram Karakteri (modal açıkken gizlenir, içeriği kapatmaz) */}
-      {!selected && !showSettings && !showGuide && (() => {
+      {!selected && !showSettings && !showGuide && !showUnifiedHub && (() => {
         const fakeHit = products.find((p) => p.discount_verdict?.status === 'INFLATED_FAKE' || p.legal_discount?.status === 'violation');
         const dipHit = products.find((p) => p.discount_verdict?.status === 'GENUINE_DIP' || p.discount_verdict?.status === 'GENUINE_DROP');
         let mood: MonogramMood = 'calm';

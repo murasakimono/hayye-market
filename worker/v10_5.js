@@ -1,0 +1,315 @@
+// Hayye Market v10.5.0 — Faz 3: Unified Calendar, Notification Center, Game Deals (GamerPower/CheapShark),
+// iPhone Shortcut API, .ics Calendar Export, Size Profile, Shared Target Budgets, Gold/FX Alerts, Gift Reserve & Rename
+
+function randomHex(len = 24) {
+  const bytes = crypto.getRandomValues(new Uint8Array(Math.ceil(len / 2)));
+  return Array.from(bytes).map((b) => b.toString(16).padStart(2, "0")).join("").slice(0, len);
+}
+
+function escapeIcs(s) {
+  return String(s || "").replace(/\\/g, "\\\\").replace(/;/g, "\\;").replace(/,/g, "\\,").replace(/\n/g, "\\n");
+}
+
+function parseEventDateForIcs(dateLabel) {
+  const s = String(dateLabel || "").trim();
+  const isoM = s.match(/^(\d{4})-(\d{2})-(\d{2})(?:[ T](\d{2}):(\d{2}))?/);
+  if (isoM) {
+    const [, y, m, d, hh = "20", mm = "00"] = isoM;
+    return `${y}${m}${d}T${hh}${mm}00`;
+  }
+  // Fallback: 7 days from now 20:00
+  const dt = new Date(Date.now() + 7 * 86400_000);
+  const pad = (n) => String(n).padStart(2, "0");
+  return `${dt.getUTCFullYear()}${pad(dt.getUTCMonth() + 1)}${pad(dt.getUTCDate())}T200000`;
+}
+
+// Public routes (no session needed: .ics calendar file + X-Shortcut-Key iPhone Shortcut add)
+export async function handlePublicV105Routes(request, env, path, method, jsonFn, trackUrlFn) {
+  // F-2.4: Apple Calendar & Google Calendar (.ics)
+  if (method === "GET" && /^\/api\/events\/[^/]+\/ics$/.test(path)) {
+    const evId = decodeURIComponent(path.split("/")[3] || "");
+    const ev = await env.DB.prepare("SELECT * FROM webview_events WHERE id = ?1").bind(evId).first();
+    if (!ev) return new Response("Etkinlik bulunamadı", { status: 404 });
+    const dtStart = parseEventDateForIcs(ev.date_label);
+    const uid = `${ev.id}@hayyemarket.com`;
+    const nowStamp = new Date().toISOString().replace(/[-:]/g, "").slice(0, 15) + "Z";
+    const ics = [
+      "BEGIN:VCALENDAR",
+      "VERSION:2.0",
+      "PRODID:-//Hayye Market//Sahne//TR",
+      "CALSCALE:GREGORIAN",
+      "BEGIN:VEVENT",
+      `UID:${uid}`,
+      `DTSTAMP:${nowStamp}`,
+      `DTSTART;TZID=Europe/Istanbul:${dtStart}`,
+      `DURATION:PT2H`,
+      `SUMMARY:${escapeIcs(ev.title)}`,
+      `LOCATION:${escapeIcs([ev.venue, ev.city].filter(Boolean).join(", "))}`,
+      `DESCRIPTION:${escapeIcs(`Hayye Market Sahne — ${ev.price_label || ""}\nBilet: ${ev.url || ""}`)}`,
+      `URL:${ev.url || "https://hayyemarket.com"}`,
+      "END:VEVENT",
+      "END:VCALENDAR",
+    ].join("\r\n");
+    return new Response(ics, {
+      status: 200,
+      headers: {
+        "Content-Type": "text/calendar; charset=utf-8",
+        "Content-Disposition": `attachment; filename="hayye-etkinlik.ics"`,
+      },
+    });
+  }
+
+  // F-1.20: iPhone Safari Kestirme ile 1 Tıkla Ürün Ekleme (X-Shortcut-Key)
+  if (method === "POST" && path === "/api/shortcut/add") {
+    const key = (request.headers.get("X-Shortcut-Key") || "").trim();
+    if (!key) return jsonFn({ error: "X-Shortcut-Key başlığı gerekli." }, 401);
+    const kRow = await env.DB.prepare(
+      "SELECT u.id, u.username, u.display_name, u.role FROM user_api_keys k JOIN users u ON u.id = k.user_id WHERE k.api_key = ?1"
+    ).bind(key).first();
+    if (!kRow) return jsonFn({ error: "Geçersiz Kestirme anahtarı." }, 403);
+    const b = await request.json().catch(() => ({}));
+    const rawUrl = String(b.url || "").trim();
+    const urlM = rawUrl.match(/https?:\/\/[^\s]+/i);
+    if (!urlM) return jsonFn({ error: "Geçerli http/https linki bulunamadı." }, 400);
+    const res = await trackUrlFn(kRow, urlM[0], Number(b.folderId || 1), String(b.note || ""));
+    return jsonFn({ ok: true, ...res, message: "Hayye Market'e eklendi ✓" });
+  }
+
+  return null;
+}
+
+// Authed Faz 3 Routes
+export async function handleAuthedV105Routes(request, env, path, method, activeUser, visibleWs, jsonFn) {
+  // F-1.20 & F-11.6: Kişisel Kestirme / API Anahtarı
+  if (path === "/api/shortcut-key" && method === "GET") {
+    let row = await env.DB.prepare("SELECT api_key FROM user_api_keys WHERE user_id = ?1").bind(activeUser.id).first();
+    if (!row) {
+      const k = `hk_${randomHex(28)}`;
+      await env.DB.prepare("INSERT INTO user_api_keys (user_id, api_key) VALUES (?1, ?2)").bind(activeUser.id, k).run();
+      row = { api_key: k };
+    }
+    return jsonFn({ ok: true, api_key: row.api_key, endpoint: "https://hayyemarket.com/api/shortcut/add" });
+  }
+  if (path === "/api/shortcut-key" && method === "POST") {
+    const k = `hk_${randomHex(28)}`;
+    await env.DB.prepare(
+      `INSERT INTO user_api_keys (user_id, api_key) VALUES (?1, ?2)
+       ON CONFLICT(user_id) DO UPDATE SET api_key = excluded.api_key`
+    ).bind(activeUser.id, k).run();
+    return jsonFn({ ok: true, api_key: k, endpoint: "https://hayyemarket.com/api/shortcut/add" });
+  }
+
+  // F-4.11: Kişisel Beden Profili
+  if (path === "/api/profile/sizes" && method === "GET") {
+    const row = await env.DB.prepare("SELECT top_size, bottom_size, shoe_size FROM user_size_profile WHERE user_id = ?1")
+      .bind(activeUser.id).first();
+    return jsonFn({ ok: true, profile: row || { top_size: "", bottom_size: "", shoe_size: "" } });
+  }
+  if (path === "/api/profile/sizes" && method === "POST") {
+    const b = await request.json();
+    const top = String(b.top_size || "").trim().toUpperCase().slice(0, 12);
+    const bot = String(b.bottom_size || "").trim().toUpperCase().slice(0, 12);
+    const shoe = String(b.shoe_size || "").trim().toUpperCase().slice(0, 12);
+    await env.DB.prepare(
+      `INSERT INTO user_size_profile (user_id, top_size, bottom_size, shoe_size, updated_at)
+       VALUES (?1, ?2, ?3, ?4, CURRENT_TIMESTAMP)
+       ON CONFLICT(user_id) DO UPDATE SET top_size = excluded.top_size, bottom_size = excluded.bottom_size, shoe_size = excluded.shoe_size, updated_at = CURRENT_TIMESTAMP`
+    ).bind(activeUser.id, top, bot, shoe).run();
+    return jsonFn({ ok: true, profile: { top_size: top, bottom_size: bot, shoe_size: shoe } });
+  }
+
+  // F-4.2: Ortak Hedef Bütçeleri ("Mutfak Kurulumu 30.000 ₺")
+  if (path === "/api/budgets" && method === "GET") {
+    const ph = visibleWs.map((_, i) => `?${i + 1}`).join(",");
+    const rows = (await env.DB.prepare(`SELECT * FROM shared_budgets WHERE workspace_id IN (${ph}) ORDER BY id DESC`).bind(...visibleWs).all()).results || [];
+    const prods = (await env.DB.prepare(
+      `SELECT p.folder_id, p.purchased_price_try, MIN(o.price_try) as best_p
+       FROM products p LEFT JOIN offers o ON o.product_id = p.id AND o.price_try > 0
+       WHERE p.workspace_id IN (${ph}) GROUP BY p.id`
+    ).bind(...visibleWs).all()).results || [];
+    const enriched = rows.map((b) => {
+      const matched = b.folder_id ? prods.filter((p) => Number(p.folder_id) === Number(b.folder_id)) : prods;
+      const planned = matched.reduce((a, p) => a + Number(p.purchased_price_try || p.best_p || 0), 0);
+      const spent = matched.reduce((a, p) => a + Number(p.purchased_price_try || 0), 0);
+      return {
+        ...b,
+        planned_try: Math.round(planned),
+        spent_try: Math.round(spent),
+        pct: b.target_try > 0 ? Math.min(100, Math.round((planned / b.target_try) * 100)) : 0,
+      };
+    });
+    return jsonFn({ ok: true, budgets: enriched });
+  }
+  if (path === "/api/budgets" && method === "POST") {
+    const b = await request.json();
+    const title = String(b.title || "").trim().slice(0, 80);
+    const target = Number(b.target_try || 0);
+    if (!title || target <= 0) return jsonFn({ error: "Başlık ve pozitif bütçe tutarı gerekli." }, 400);
+    const res = await env.DB.prepare(
+      "INSERT INTO shared_budgets (workspace_id, title, target_try, folder_id) VALUES (?1, ?2, ?3, ?4)"
+    ).bind(activeUser.id, title, target, b.folder_id ? Number(b.folder_id) : null).run();
+    return jsonFn({ ok: true, id: res.meta?.last_row_id });
+  }
+  if (path.startsWith("/api/budgets/") && method === "DELETE") {
+    const id = Number(path.split("/").pop());
+    const ph = visibleWs.map((_, i) => `?${i + 2}`).join(",");
+    await env.DB.prepare(`DELETE FROM shared_budgets WHERE id = ?1 AND workspace_id IN (${ph})`).bind(id, ...visibleWs).run();
+    return jsonFn({ ok: true });
+  }
+
+  // F-5.3: Altın / Dolar / Euro Eşik Alarmları
+  if (path === "/api/rate-alerts" && method === "GET") {
+    const rows = (await env.DB.prepare("SELECT * FROM rate_alerts WHERE user_id = ?1 ORDER BY id DESC").bind(activeUser.id).all()).results || [];
+    return jsonFn({ ok: true, alerts: rows });
+  }
+  if (path === "/api/rate-alerts" && method === "POST") {
+    const b = await request.json();
+    const asset = ["USD", "EUR", "GOLD"].includes(String(b.asset || "").toUpperCase()) ? String(b.asset).toUpperCase() : "GOLD";
+    const direction = b.direction === "above" ? "above" : "below";
+    const threshold = Number(b.threshold || 0);
+    if (threshold <= 0) return jsonFn({ error: "Geçerli eşik tutarı gir." }, 400);
+    const res = await env.DB.prepare(
+      "INSERT INTO rate_alerts (user_id, asset, direction, threshold) VALUES (?1, ?2, ?3, ?4)"
+    ).bind(activeUser.id, asset, direction, threshold).run();
+    return jsonFn({ ok: true, id: res.meta?.last_row_id });
+  }
+  if (path.startsWith("/api/rate-alerts/") && method === "DELETE") {
+    const id = Number(path.split("/").pop());
+    await env.DB.prepare("DELETE FROM rate_alerts WHERE id = ?1 AND user_id = ?2").bind(id, activeUser.id).run();
+    return jsonFn({ ok: true });
+  }
+
+  // F-6.1: Uygulama İçi Bildirim Merkezi
+  if (path === "/api/notifications/center" && method === "GET") {
+    const rows = (
+      await env.DB.prepare("SELECT * FROM notification_logs WHERE user_id = ?1 ORDER BY id DESC LIMIT 40")
+        .bind(activeUser.id)
+        .all()
+        .catch(() => ({ results: [] }))
+    ).results || [];
+    return jsonFn({ ok: true, items: rows });
+  }
+
+  // F-11.1: Birleşik Takvim (Abonelikler + Sahne Etkinlikleri + Aktif Halka Arzlar)
+  if (path === "/api/calendar/unified" && method === "GET") {
+    const [subsRes, evRes, ipoRes] = await Promise.all([
+      env.DB.prepare("SELECT id, name, amount_try, billing_day, renewal_date, billing_cycle FROM subscriptions WHERE user_id = ?1 AND active = 1").bind(activeUser.id).all(),
+      env.DB.prepare("SELECT id, title, date_label, venue, city, price_label, url FROM webview_events WHERE date_label != 'Yakında' ORDER BY date_label ASC LIMIT 20").all(),
+      env.DB.prepare("SELECT company, symbol, stage, demand_end FROM mk_ipos WHERE stage IN ('talep','spk_onay') LIMIT 10").all(),
+    ]);
+    const items = [];
+    for (const s of subsRes.results || []) {
+      items.push({
+        type: "subscription",
+        icon: "📦",
+        title: `${s.name} — ${Math.round(Number(s.amount_try || 0))} ₺`,
+        date: s.renewal_date || `Her ayın ${s.billing_day}. günü`,
+        subtitle: s.billing_cycle === "yearly" ? "Yıllık abonelik" : s.billing_cycle === "quarterly" ? "3 aylık abonelik" : "Aylık abonelik",
+      });
+    }
+    for (const e of evRes.results || []) {
+      items.push({
+        type: "event",
+        icon: "🎟️",
+        title: e.title,
+        date: e.date_label,
+        subtitle: `${e.venue || e.city} · ${e.price_label || ""}`,
+        url: e.url,
+        ics_url: `/api/events/${encodeURIComponent(e.id)}/ics`,
+      });
+    }
+    for (const ip of ipoRes.results || []) {
+      items.push({
+        type: "ipo",
+        icon: "🛫",
+        title: `Halka Arz: ${ip.symbol || ip.company}`,
+        date: ip.demand_end || ip.stage,
+        subtitle: ip.company,
+      });
+    }
+    return jsonFn({ ok: true, items });
+  }
+
+  // K-4.5 & K-4.6: Canlı Oyun Fırsatları (GamerPower Ücretsiz Oyunlar + CheapShark PC Fırsatları)
+  if (path === "/api/deals/games" && method === "GET") {
+    const rateRow = await env.DB.prepare("SELECT usd_try FROM rates_cache WHERE id = 1").first().catch(() => null);
+    const usd = Number(rateRow?.usd_try || 51);
+    const [gpRes, csRes] = await Promise.allSettled([
+      fetch("https://www.gamerpower.com/api/giveaways?type=game&sort-by=popularity", { headers: { "User-Agent": "HayyeMarket/10.5" } }).then((r) => (r.ok ? r.json() : [])),
+      fetch("https://www.cheapshark.com/api/1.0/deals?storeID=1&upperPrice=15&pageSize=12&sortBy=Savings", { headers: { "User-Agent": "HayyeMarket/10.5" } }).then((r) => (r.ok ? r.json() : [])),
+    ]);
+    const freebies = (gpRes.status === "fulfilled" && Array.isArray(gpRes.value) ? gpRes.value : []).slice(0, 10).map((g) => ({
+      id: `gp-${g.id}`,
+      title: g.title,
+      platform: g.platforms || "PC",
+      worth: g.worth || "Ücretsiz",
+      price_try: 0,
+      discount_pct: 100,
+      image_url: g.thumbnail || g.image || "",
+      url: g.open_giveaway_url || g.gamerpower_url || "",
+      source: "GamerPower (Ücretsiz)",
+    }));
+    const steamDeals = (csRes.status === "fulfilled" && Array.isArray(csRes.value) ? csRes.value : []).slice(0, 12).map((d) => ({
+      id: `cs-${d.dealID}`,
+      title: d.title,
+      platform: "Steam",
+      worth: `$${d.normalPrice}`,
+      price_try: Math.round(Number(d.salePrice || 0) * usd),
+      discount_pct: Math.round(Number(d.savings || 0)),
+      image_url: d.thumb || "",
+      url: d.steamAppID ? `https://store.steampowered.com/app/${d.steamAppID}` : `https://www.cheapshark.com/redirect?dealID=${d.dealID}`,
+      source: "Steam / CheapShark",
+    }));
+    return jsonFn({ ok: true, freebies, steam_deals: steamDeals });
+  }
+
+  // F-1.7: Ürün Kısa Adı (display_name) & F-4.1: Gizli Hediye Ayırma
+  if (method === "POST" && /^\/api\/products\/\d+\/(rename|gift-reserve)$/.test(path)) {
+    const parts = path.split("/");
+    const pid = Number(parts[3]);
+    const act = parts[4];
+    const pRow = await env.DB.prepare("SELECT id, workspace_id, gift_reserved_by FROM products WHERE id = ?1").bind(pid).first();
+    if (!pRow || !visibleWs.includes(Number(pRow.workspace_id || 1))) return jsonFn({ error: "Yetkisiz" }, 403);
+    if (act === "rename") {
+      const b = await request.json();
+      const dn = String(b.display_name || "").trim().slice(0, 100);
+      await env.DB.prepare("UPDATE products SET display_name = ?1 WHERE id = ?2").bind(dn, pid).run();
+      return jsonFn({ ok: true, display_name: dn });
+    }
+    if (act === "gift-reserve") {
+      if (Number(pRow.workspace_id) === Number(activeUser.id)) {
+        return jsonFn({ error: "Kendi ürününe gizli hediye işareti koyamazsın." }, 400);
+      }
+      const next = pRow.gift_reserved_by === activeUser.id ? null : activeUser.id;
+      await env.DB.prepare("UPDATE products SET gift_reserved_by = ?1 WHERE id = ?2").bind(next, pid).run();
+      return jsonFn({ ok: true, reserved: Boolean(next) });
+    }
+  }
+
+  return null;
+}
+
+// F-5.3 Cron checker for Gold/USD/EUR threshold alerts
+export async function checkRateAlerts(db, rates, sendUserNtfyFn, env) {
+  if (!rates || !rates.usd_try) return;
+  const rows = (await db.prepare("SELECT * FROM rate_alerts WHERE triggered = 0").all().catch(() => ({ results: [] }))).results || [];
+  for (const a of rows) {
+    const cur = a.asset === "GOLD" ? Number(rates.gold_gram_try || 0) : a.asset === "EUR" ? Number(rates.eur_try || 0) : Number(rates.usd_try || 0);
+    if (cur <= 0) continue;
+    const hit = a.direction === "above" ? cur >= Number(a.threshold) : cur <= Number(a.threshold);
+    if (hit) {
+      await db.prepare("UPDATE rate_alerts SET triggered = 1 WHERE id = ?1").bind(a.id).run();
+      const lbl = a.asset === "GOLD" ? "Gram Altın" : a.asset;
+      const dirTxt = a.direction === "above" ? "üstüne çıktı" : "altına indi";
+      await sendUserNtfyFn(
+        db,
+        Number(a.user_id),
+        `💰 ${lbl} Alarmı Tetiklendi!`,
+        `${lbl} şu an ${cur.toFixed(2)} ₺ (Hedef: ${a.threshold} ₺ ${dirTxt}).`,
+        ["moneybag", "chart_with_upwards_trend"],
+        "target_hit",
+        env
+      );
+    }
+  }
+}
