@@ -40,21 +40,57 @@ function simpleHash(str) {
   return (h >>> 0).toString(16);
 }
 
+const AI_DAILY_NEURON_CAP = 9500; // H1: Workers Paid günlük 10.000 ücretsiz nöron tavanının güvenli altında kal
 const AI_DAILY_CALL_CAP = 150;
+const GEMINI_DAILY_CAP = 20;
 
-// Atomik günlük Workers AI bütçe sarmalayıcısı (ücretsiz 10.000 nöron/gün içinde kalır)
-export async function runAI(env, model, input, { estNeurons = 50 } = {}) {
-  if (!env?.AI || !env?.DB) return null;
+function estimateModelNeurons(model = "", fallback = 50) {
+  const m = String(model || "").toLowerCase();
+  if (m.includes("vision") || m.includes("11b")) return 650;
+  if (m.includes("8b")) return 45;
+  if (m.includes("3b") || m.includes("1b")) return 20;
+  return fallback;
+}
+
+// H5: Gemini yedek günlük çağrı sınırı
+export async function consumeGeminiBudget(db, cap = GEMINI_DAILY_CAP) {
+  if (!db) return true;
   const day = new Date().toISOString().slice(0, 10);
   try {
-    await env.DB.prepare("INSERT OR IGNORE INTO ai_budget (day, calls, neurons) VALUES (?1, 0, 0)").bind(day).run();
+    await db.prepare("INSERT OR IGNORE INTO ai_budget (day, calls, neurons, gemini_calls) VALUES (?1, 0, 0, 0)").bind(day).run();
+    const upd = await db
+      .prepare("UPDATE ai_budget SET gemini_calls = gemini_calls + 1 WHERE day = ?1 AND gemini_calls < ?2")
+      .bind(day, cap)
+      .run();
+    return Number(upd.meta?.changes || 0) === 1;
+  } catch {
+    return true;
+  }
+}
+
+// H1 + H2 + H3: Gerçek nöron bazlı bütçe koruması + Llama 3.2 Vision tek seferlik lisans onayı
+export async function runAI(env, model, input, { estNeurons = 0 } = {}) {
+  if (!env?.AI || !env?.DB) return null;
+  const day = new Date().toISOString().slice(0, 10);
+  const cost = estNeurons > 0 ? estNeurons : estimateModelNeurons(model, 50);
+  try {
+    await env.DB.prepare("INSERT OR IGNORE INTO ai_budget (day, calls, neurons, gemini_calls) VALUES (?1, 0, 0, 0)").bind(day).run();
     const upd = await env.DB.prepare(
-      "UPDATE ai_budget SET calls = calls + 1, neurons = neurons + ?1 WHERE day = ?2 AND calls < ?3"
+      "UPDATE ai_budget SET calls = calls + 1, neurons = neurons + ?1 WHERE day = ?2 AND calls < ?3 AND (neurons + ?1) <= ?4"
     )
-      .bind(estNeurons, day, AI_DAILY_CALL_CAP)
+      .bind(cost, day, AI_DAILY_CALL_CAP, AI_DAILY_NEURON_CAP)
       .run();
     if (Number(upd.meta?.changes || 0) !== 1) return null;
-    return await env.AI.run(model, input);
+    try {
+      return await env.AI.run(model, input);
+    } catch (aiErr) {
+      // H3: Llama 3.2 Vision ilk kullanımda lisans onayı ("agree") isterse otomatik onayla ve tekrar dene
+      if (/agree|license/i.test(String(aiErr?.message || aiErr))) {
+        await env.AI.run(model, { prompt: "agree" }).catch(() => null);
+        return await env.AI.run(model, input);
+      }
+      throw aiErr;
+    }
   } catch {
     return null;
   }

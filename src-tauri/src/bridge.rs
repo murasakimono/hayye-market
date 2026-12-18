@@ -573,14 +573,17 @@ pub fn spawn_bridge_server() {
                     }
                 }
 
-                const ALLOWED_EXT_ORIGIN: &str = "chrome-extension://cfmegolkihdkplhcdlpkbhkcdjognfek";
+                const ALLOWED_EXT_ORIGINS: [&str; 2] = [
+                    "chrome-extension://nfgopafgkabaajafjkknjjccamknaebl",
+                    "chrome-extension://cfmegolkihdkplhcdlpkbhkcdjognfek",
+                ];
                 let host_ok = host_hdr.eq_ignore_ascii_case("127.0.0.1:47821")
                     || host_hdr.eq_ignore_ascii_case("localhost:47821");
                 let is_allowed_origin = |orig: &str| -> bool {
                     orig.is_empty()
                         || orig == "https://hayyemarket.com"
                         || orig == "https://www.hayyemarket.com"
-                        || orig == ALLOWED_EXT_ORIGIN
+                        || ALLOWED_EXT_ORIGINS.contains(&orig)
                         || orig == "http://localhost:1425"
                         || orig == "http://tauri.localhost"
                         || orig == "https://tauri.localhost"
@@ -650,10 +653,10 @@ pub fn spawn_bridge_server() {
                 } else if method == "GET" && path == "/manifest.webmanifest" {
                     ("200 OK", "application/manifest+json", MANIFEST_JSON.to_string())
                 } else if method == "GET" && path == "/ping" {
-                    ("200 OK", "application/json", r#"{"ok":true,"app":"Hayye Market","version":"10.2.0"}"#.to_string())
+                    ("200 OK", "application/json", r#"{"ok":true,"app":"Hayye Market","version":"10.3.0"}"#.to_string())
                 } else if method == "GET" && path == "/local-worker-key" {
                     // Yalnızca Brave eklentisi (veya cross-site olmayan yerel servis çalışanı) erişebilir
-                    let ext_ok = origin_hdr == ALLOWED_EXT_ORIGIN
+                    let ext_ok = ALLOWED_EXT_ORIGINS.contains(&origin_hdr.as_str())
                         || (origin_hdr.is_empty() && sec_fetch_site != "cross-site");
                     if !ext_ok {
                         ("403 Forbidden", "application/json", r#"{"ok":false,"error":"forbidden_origin"}"#.to_string())

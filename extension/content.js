@@ -68,9 +68,9 @@
     ];
     for (const sel of selectors) {
       document.querySelectorAll(sel).forEach((el) => {
-        const txt = (el.textContent || '').trim().replace(/\s+/g, ' ');
-        if (!txt || txt.length > 14 || seen.has(txt.toUpperCase())) return;
-        if (!/^(XXS|XS|S|M|L|XL|XXL|2XL|3XL|STD|TEK|\d{2}(\.\d)?)$/i.test(txt)) return;
+        const txt = (el.textContent || '').trim().replace(/\s+/g, ' ').replace(/haber ver|tükendi|yok/gi, '').trim();
+        if (!txt || txt.length > 16 || seen.has(txt.toUpperCase())) return;
+        if (!/^(XXS|XS|S|M|L|XL|XXL|2XL|3XL|4XL|XS\/S|S\/M|M\/L|L\/XL|SMALL|MEDIUM|LARGE|X LARGE|STD|STANDART|TEK EBAT|ONE SIZE|(2[4-9]|3[0-9]|4[0-9]|5[0-2])(\.5)?)$/i.test(txt)) return;
         seen.add(txt.toUpperCase());
         const cls = (el.className || '').toString().toLowerCase();
         const outStock = el.disabled || el.getAttribute('aria-disabled') === 'true' ||

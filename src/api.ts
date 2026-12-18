@@ -640,12 +640,23 @@ export const api = {
       ok: boolean;
       category: string;
       added: number;
+      pending?: boolean;
+      job_id?: number | null;
       candidates?: Array<{ store_name: string; title: string; price_try: number; url: string }>;
       message: string;
     }>(
       `/api/products/${productId}/find-stores`,
       { method: 'POST' }
     ),
+  getJobStatus: (jobId: number) =>
+    httpJson<{
+      ok: boolean;
+      id: number;
+      status: string;
+      added: number;
+      candidates?: Array<{ store_name: string; title: string; price_try: number; url: string }>;
+      error?: string;
+    }>(`/api/jobs/${jobId}`),
   addProductOfferUrl: (productId: number, url: string) =>
     httpJson<{ ok: boolean; message: string; queued?: boolean }>(
       `/api/products/${productId}/add-offer-url`,

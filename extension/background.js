@@ -390,18 +390,42 @@ function extractUniversalProduct(pageUrl) {
     if (imgs.length > 0) imageUrl = imgs[0].src;
   }
 
-  // 5. Beden stokları (Zara, Trendyol, Shopify, ikas)
+  // 5. Beden stokları (ikas __NEXT_DATA__ öncelikli, sonra sıkı sözlüklü DOM — "Ara/Diğer" asla girmez!)
   const sizes = [];
-  const sizeEls = document.querySelectorAll('[class*="size"] button, [class*="beden"] button, .sp-itm, .size-selector-list__item');
-  for (const el of Array.from(sizeEls).slice(0, 20)) {
-    const label = (el.innerText || "").trim().split("\n")[0].trim();
-    if (!label || label.length > 10) continue;
-    const disabled =
-      el.disabled ||
-      /disabled|out-of-stock|so|yok|tükendi/i.test(el.className || "") ||
-      el.getAttribute("aria-disabled") === "true";
-    if (!sizes.some((s) => s.size === label)) {
-      sizes.push({ size: label, in_stock: !disabled, variant_id: null, cart_url: null });
+  const isValidSz = (raw) => {
+    const up = String(raw || "").trim().replace(/\s+/g, " ").toUpperCase();
+    if (!up || up.length > 16) return false;
+    if (/^(XXS|XS|S|M|L|XL|XXL|2XL|3XL|4XL|XS\/S|S\/M|M\/L|L\/XL|XL\/XXL|SMALL|MEDIUM|LARGE|X LARGE|XX LARGE|STD|STANDART|TEK EBAT|ONE SIZE|OS)$/.test(up)) return true;
+    if (/^(2[4-9]|3[0-9]|4[0-9]|5[0-2])(\.5|\/3[024])?$/.test(up)) return true;
+    return false;
+  };
+  try {
+    const ndEl = document.getElementById("__NEXT_DATA__");
+    if (ndEl && ndEl.textContent) {
+      const p = JSON.parse(ndEl.textContent)?.props?.pageProps?.pageSpecificData;
+      if (p && Array.isArray(p.variants)) {
+        for (const v of p.variants) {
+          const lbl = (v.variantValues || []).map((x) => (x?.name || "").trim()).filter(Boolean).join(" / ");
+          if (!lbl || sizes.some((s) => s.size === lbl)) continue;
+          const total = Array.isArray(v.stocks) && v.stocks.length ? v.stocks.reduce((a, s) => a + Number(s?.stockCount || 0), 0) : Number(v.stock || 0);
+          sizes.push({ size: lbl, in_stock: Boolean(v.isActive !== false && !v.deleted && (v.sellIfOutOfStock || total > 0)), variant_id: null, cart_url: null });
+        }
+      }
+    }
+  } catch {}
+  if (sizes.length === 0) {
+    const sizeEls = document.querySelectorAll('[class*="size"] button, [class*="beden"] button, .sp-itm, .size-selector-list__item');
+    for (const el of Array.from(sizeEls).slice(0, 24)) {
+      const label = (el.innerText || "").trim().split("\n")[0].replace(/haber ver|tükendi|yok/gi, "").trim();
+      if (!isValidSz(label)) continue;
+      const clsTxt = `${el.className || ""} ${el.innerText || ""}`;
+      const disabled =
+        el.disabled ||
+        /disabled|out-of-stock|haber ver|yok|tükendi|sold/i.test(clsTxt) ||
+        el.getAttribute("aria-disabled") === "true";
+      if (!sizes.some((s) => s.size.toUpperCase() === label.toUpperCase())) {
+        sizes.push({ size: label.toUpperCase(), in_stock: !disabled, variant_id: null, cart_url: null });
+      }
     }
   }
 

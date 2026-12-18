@@ -599,8 +599,9 @@ export default function App() {
     }
   };
 
+  const [stageVisibleCount, setStageVisibleCount] = useState(20);
   const top5Drops = useMemo(
-    () => [...discoverItems].sort((a, b) => b.drop_pct - a.drop_pct).slice(0, 5),
+    () => [...discoverItems].filter((d) => Math.round(d.drop_pct || 0) > 0).sort((a, b) => b.drop_pct - a.drop_pct).slice(0, 5),
     [discoverItems]
   );
 
@@ -2007,8 +2008,9 @@ export default function App() {
                 Bu filtrede etkinlik bulunamadı. Tümünü görebilir veya üstteki Bubilet/Biletix/Passo kısayollarından Brave eklentisiyle ekleyebilirsin.
               </div>
             ) : (
+              <>
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-5">
-                {filteredEvents.map((ev, idx) => {
+                {filteredEvents.slice(0, stageVisibleCount).map((ev, idx) => {
                   const bothGo = ev.vote_metehan === 'go' && ev.vote_ilayda === 'go';
                   return (
                     <motion.div
@@ -2159,6 +2161,19 @@ export default function App() {
                   );
                 })}
               </div>
+              {filteredEvents.length > stageVisibleCount && (
+                <div className="flex justify-center pt-2">
+                  <button
+                    type="button"
+                    onClick={() => setStageVisibleCount((c) => c + 20)}
+                    className="px-5 py-2.5 rounded-full text-xs font-semibold cursor-pointer transition"
+                    style={{ background: 'var(--surface-2)', border: '1px solid var(--border)', color: 'var(--ink)' }}
+                  >
+                    Daha Fazla Etkinlik Göster ({filteredEvents.length - stageVisibleCount} kaldı)
+                  </button>
+                </div>
+              )}
+              </>
             )}
           </div>
         ) : activeTab === 'kasa' ? (
@@ -2182,7 +2197,7 @@ export default function App() {
             <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-1">
               {([
                 { id: 'showcase', label: '🔥 Fırsat Vitrini & Yaklaşanlar' },
-                { id: 'telegram', label: '📡 Telegram (7 Kanal)' },
+                { id: 'telegram', label: '📡 Telegram Kanalları' },
                 { id: 'flights', label: '✈️ Uçuş & Tatil' },
                 { id: 'aktuel', label: '🛒 BİM / A101 / ŞOK' },
                 { id: 'dh', label: '🔥 DonanımHaber' },
@@ -2418,12 +2433,27 @@ export default function App() {
                       )}
                       <div className="absolute inset-0 bg-gradient-to-t from-black/75 via-transparent to-black/30" />
                       <div className="absolute top-3 left-3 flex flex-wrap gap-1.5">
-                        <span
-                          className="px-2.5 py-1 rounded-full text-[10px] font-mono-num font-bold"
-                          style={{ background: 'var(--accent)', color: 'var(--accent-ink)' }}
-                        >
-                          -%{Math.round(d.drop_pct)} GERÇEK DÜŞÜŞ
-                        </span>
+                        {Math.round(d.drop_pct || 0) > 0 ? (
+                          <span
+                            className="px-2.5 py-1 rounded-full text-[10px] font-mono-num font-bold"
+                            style={{ background: 'var(--accent)', color: 'var(--accent-ink)' }}
+                          >
+                            -%{Math.round(d.drop_pct)} GERÇEK DÜŞÜŞ
+                          </span>
+                        ) : /kupon|indirim\s*kodu|sepette\s*\d/i.test(d.title) ? (
+                          <span
+                            className="px-2.5 py-1 rounded-full text-[10px] font-bold"
+                            style={{ background: 'rgba(139,92,246,0.88)', color: '#fff' }}
+                          >
+                            🎟️ KUPON / KOD
+                          </span>
+                        ) : (
+                          <span
+                            className="px-2.5 py-1 rounded-full text-[10px] font-bold bg-black/65 text-white/90 border border-white/15"
+                          >
+                            🔥 FIRSAT
+                          </span>
+                        )}
                         {d.matches_personal && (
                           <span className="px-2.5 py-1 rounded-full text-[10px] font-bold bg-black/60 text-amber-300 border border-amber-400/40">
                             ✦ SANA ÖZEL
@@ -2435,9 +2465,11 @@ export default function App() {
                       </span>
                       <div className="absolute bottom-3 left-4 right-4 flex items-end justify-between">
                         <div className="font-mono-num text-xl font-bold text-white drop-shadow">
-                          {fmtPrice(d.price_try)}
+                          {d.price_try > 0 ? fmtPrice(d.price_try) : 'Fiyat sitede'}
                         </div>
-                        <span className="text-[10px] text-white/80 font-mono-num">+{d.offer_count} satıcı</span>
+                        {Number(d.offer_count || 0) > 0 && (
+                          <span className="text-[10px] text-white/80 font-mono-num">+{d.offer_count} satıcı</span>
+                        )}
                       </div>
                     </div>
 
@@ -3645,8 +3677,28 @@ export default function App() {
                           try {
                             const r = await api.findProductStores(selected.id);
                             setStoreCandidates(r.candidates || []);
-                            await loadAll();
-                            notify(r.message || 'Mağaza taraması tamamlandı.');
+                            if (r.pending && r.job_id) {
+                              notify(r.message || "PC ev-IP'si mağazaları tarıyor...");
+                              for (let poll = 0; poll < 15; poll++) {
+                                await new Promise((res) => setTimeout(res, 2000));
+                                const jr = await api.getJobStatus(r.job_id).catch(() => null);
+                                if (jr && (jr.status === 'done' || jr.status === 'error')) {
+                                  if (jr.candidates?.length) setStoreCandidates(jr.candidates);
+                                  await loadAll();
+                                  notify(
+                                    jr.added > 0
+                                      ? `${jr.added} mağaza bulundu ve eklendi ✓${jr.candidates?.length ? ` (+${jr.candidates.length} yakın aday)` : ''}`
+                                      : jr.candidates?.length
+                                      ? `${jr.candidates.length} yakın mağaza adayı bulundu — aşağıdan tek tıkla bağlayabilirsin.`
+                                      : jr.error || 'PC taraması bitti, doğrudan eşleşme bulunamadı.'
+                                  );
+                                  break;
+                                }
+                              }
+                            } else {
+                              await loadAll();
+                              notify(r.message || 'Mağaza taraması tamamlandı.');
+                            }
                           } catch (e: any) {
                             notify(e?.message || 'Mağaza araması başarısız.');
                           } finally {

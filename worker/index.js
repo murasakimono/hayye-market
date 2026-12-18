@@ -14,10 +14,10 @@ import { handlePublicV8Routes, handleV8Routes } from "./v8.js";
 import { handleMarketRoutes, runMarketScoringBatch } from "./market/routes.js";
 import { refreshMarketNews, refreshIpoRunway, refreshFundamentals } from "./market/v91.js";
 import { generateMorningBrief, evaluateMatureOutcomes, maybeAutoTuneWeights } from "./market/v92.js";
-import { detectStockFromHtml, detectProductCategory, searchCategoryStores } from "./store_matcher.js";
+import { detectStockFromHtml, detectProductCategory, searchCategoryStores, isStrictProductMatch } from "./store_matcher.js";
 import { extractPlatformSizesAndColors, handleBoutiquesRoute } from "./boutiques.js";
 
-const VERSION = "10.2.0";
+const VERSION = "10.3.0";
 
 // #2.3 D1 tabanlı başarısız giriş deneme sınırı (sadece yanlış şifre sayılır, doğru girişte sıfırlanır)
 async function isLoginBlocked(db, ip) {
@@ -402,7 +402,11 @@ function computeLegalDiscountCheck(title, bestNew, listPrice, history) {
   const nowMs = Date.now();
   const tenDaysMs = 10 * 86400 * 1000;
   const validHist = (history || [])
-    .map((h) => ({ t: Date.parse(h.ts || ""), p: Number(h.price_try) }))
+    .map((h) => ({
+      t: Date.parse(h.ts || ""),
+      p: Math.min(Number(h.price_try), Number(h.min_price || h.price_try)),
+      day: String(h.ts || "").slice(0, 10),
+    }))
     .filter((h) => Number.isFinite(h.t) && h.p > 0)
     .sort((a, b) => a.t - b.t);
 
@@ -421,6 +425,7 @@ function computeLegalDiscountCheck(title, bestNew, listPrice, history) {
   // İndirimden ÖNCEKİ 10 gün: [discountStartMs - 10g, discountStartMs) — bugünkü indirimli fiyat HARİÇ!
   const prior10 = validHist.filter((h) => h.t >= discountStartMs - tenDaysMs && h.t < discountStartMs);
   const recent10 = validHist.filter((h) => nowMs - h.t <= tenDaysMs);
+  const uniqueDays = new Set(recent10.map((h) => h.day)).size;
   const priorPrices = prior10.map((h) => h.p);
   const min10d = priorPrices.length
     ? Math.min(...priorPrices)
@@ -429,15 +434,17 @@ function computeLegalDiscountCheck(title, bestNew, listPrice, history) {
     : bestNew;
   const max10d = recent10.length ? Math.max(...recent10.map((h) => h.p), bestNew || 0) : bestNew;
 
-  if (historyDays < 10 && priorPrices.length < 2) {
+  // Y6: && yerine || + %70 gün kapsaması koruması (2-3 günlük geçmişte asla "DÜRÜST FİYAT" deme!)
+  if (historyDays < 10 || uniqueDays < 7 || (priorPrices.length < 2 && uniqueDays < 10)) {
+    const shownDays = Math.min(10, Math.max(uniqueDays, historyDays));
     return {
       status: "insufficient_data",
       badge: "⏳ VERİ YETERSİZ",
       min_10d_try: Math.round(min10d || bestNew),
       max_10d_try: Math.round(max10d || bestNew),
       list_price_try: lp ? Math.round(lp) : null,
-      history_days: historyDays,
-      explanation: `10 gün kuralı için henüz ${historyDays} günlük geçmiş var (10 gün tamamlanınca yasal denetim kesinleşir).`,
+      history_days: shownDays,
+      explanation: `Henüz yeterli geçmiş yok (${shownDays}/10 gün). 10 gün tamamlanınca yasal denetim kesinleşir.`,
       complaint_text: "",
     };
   }
@@ -795,17 +802,16 @@ async function listProducts(db, user) {
   ]);
 
   const rawProducts = pRes.results || [];
-  const pids = rawProducts.map((p) => Number(p.id)).filter((id) => id > 0);
   let oRows = [];
   let uRows = [];
   let hRows = [];
-  if (pids.length > 0) {
-    const pPh = pids.map((_, i) => `?${i + 1}`).join(",");
+  if (rawProducts.length > 0) {
+    // Y5: D1 100-parametre sınırına takılmamak için IN (?1...?N) yerine alt sorgu kullan!
     const cut30 = new Date(Date.now() - 35 * 86400_000).toISOString();
     const [oRes, uRes, hRes] = await Promise.all([
-      db.prepare(`SELECT * FROM offers WHERE product_id IN (${pPh}) ORDER BY price_try ASC`).bind(...pids).all(),
-      db.prepare(`SELECT * FROM used_listings WHERE product_id IN (${pPh}) ORDER BY price_try ASC`).bind(...pids).all(),
-      db.prepare(`SELECT * FROM price_history WHERE product_id IN (${pPh}) AND ts >= ?${pids.length + 1} ORDER BY ts ASC`).bind(...pids, cut30).all(),
+      db.prepare(`SELECT * FROM offers WHERE product_id IN (SELECT id FROM products WHERE workspace_id IN (${placeholders})) ORDER BY price_try ASC`).bind(...visibleIds).all(),
+      db.prepare(`SELECT * FROM used_listings WHERE product_id IN (SELECT id FROM products WHERE workspace_id IN (${placeholders})) ORDER BY price_try ASC`).bind(...visibleIds).all(),
+      db.prepare(`SELECT * FROM price_history WHERE product_id IN (SELECT id FROM products WHERE workspace_id IN (${placeholders})) AND ts >= ?${visibleIds.length + 1} ORDER BY ts ASC`).bind(...visibleIds, cut30).all(),
     ]);
     oRows = oRes.results || [];
     uRows = uRes.results || [];
@@ -1270,6 +1276,33 @@ async function insertOffer(db, pid, storeName, sellerName, priceTry, url, nowIso
     .run();
 }
 
+// Y1: Bildirim yağmuru önleyici — her (product_id, kind) için durum geçişi + 24 saat soğuma
+async function shouldSendProductAlert(db, productId, kind, currentValue, cooldownHours = 24) {
+  try {
+    const row = await db
+      .prepare("SELECT last_value, last_sent_at FROM alert_state WHERE product_id = ?1 AND kind = ?2")
+      .bind(productId, kind)
+      .first();
+    const nowMs = Date.now();
+    if (row?.last_sent_at) {
+      const ageMs = nowMs - Date.parse(row.last_sent_at);
+      if (ageMs < cooldownHours * 3600_000) return false;
+      if (String(row.last_value || "") === String(currentValue || "") && ageMs < 72 * 3600_000) return false;
+    }
+    await db
+      .prepare(
+        `INSERT INTO alert_state (product_id, kind, last_value, last_sent_at)
+         VALUES (?1, ?2, ?3, ?4)
+         ON CONFLICT(product_id, kind) DO UPDATE SET last_value = excluded.last_value, last_sent_at = excluded.last_sent_at`
+      )
+      .bind(productId, kind, String(currentValue || ""), new Date(nowMs).toISOString())
+      .run();
+    return true;
+  } catch {
+    return true;
+  }
+}
+
 async function upsertProduct(db, data, env = null) {
   const {
     workspace_id = 1, added_by = "Metehan", folder_id, title, image_url, primary_url,
@@ -1325,18 +1358,23 @@ async function upsertProduct(db, data, env = null) {
     await db.prepare("UPDATE products SET color_variants = ?1 WHERE id = ?2").bind(JSON.stringify(color_variants), pid).run();
   }
   if (Array.isArray(sizes) && sizes.length > 0 && pid) {
+    // Önceki beden stoğunu oku ki sadece YOK -> VAR geçişinde bildirim gitsin (Y1)
+    const wRow = await db.prepare("SELECT watch_size, sizes_json, workspace_id, title FROM products WHERE id = ?1").bind(pid).first();
+    let prevSizes = [];
+    try { prevSizes = JSON.parse(wRow?.sizes_json || "[]"); } catch {}
     await db.prepare("UPDATE products SET sizes_json = ?1 WHERE id = ?2").bind(JSON.stringify(sizes), pid).run();
-    const wRow = await db.prepare("SELECT watch_size, workspace_id, title FROM products WHERE id = ?1").bind(pid).first();
     if (wRow?.watch_size) {
-      const hit = sizes.find((s) => String(s.size || "").toUpperCase() === String(wRow.watch_size).toUpperCase() && s.in_stock);
-      if (hit) {
+      const targetSz = String(wRow.watch_size).toUpperCase();
+      const hit = sizes.find((s) => String(s.size || "").toUpperCase() === targetSz && s.in_stock);
+      const wasInStock = prevSizes.some((s) => String(s.size || "").toUpperCase() === targetSz && s.in_stock);
+      if (hit && !wasInStock && (await shouldSendProductAlert(db, pid, `size_back:${targetSz}`, "in_stock", 24))) {
         await sendUserNtfy(
           db,
           Number(wRow.workspace_id || 1),
           "👗 Beden Stoğa Girdi!",
           `${wRow.title} (${wRow.watch_size} beden) stoğa döndü!`,
           ["shirt", "fire"],
-          "watch_size",
+          "size_back",
           env
         );
       }
@@ -1351,43 +1389,51 @@ async function upsertProduct(db, data, env = null) {
       stock_status: effStockStatus,
       stock_note,
     });
-    // Stok geri geldi veya son birkaç ürün kaldı bildirimleri
+    // Y1: Tek birleşik bildirim hattı (çift gönderim yok!) + alert_state geçiş ve 24s soğuma koruması
     if (prevStockStatus === "out_of_stock" && effStockStatus !== "out_of_stock") {
-      const ttl = `🎉 STOĞA GELDİ: ${cleanTitle || existing?.title}`;
-      const msg = `${cleanStore} stoğa geri döndü! Güncel fiyat: ${price_try.toLocaleString("tr-TR")} ₺`;
-      await sendAlerts(db, workspace_id, ttl, msg, primary_url);
-      await sendUserNtfy(db, workspace_id, ttl, msg, ["tada", "fire"], "price_drop", env);
+      if (await shouldSendProductAlert(db, pid, "stock_back", effStockStatus, 24)) {
+        const ttl = `🎉 STOĞA GELDİ: ${cleanTitle || existing?.title}`;
+        const msg = `${cleanStore} stoğa geri döndü! Güncel fiyat: ${price_try.toLocaleString("tr-TR")} ₺`;
+        await sendUserNtfy(db, workspace_id, ttl, msg, ["tada", "fire"], "size_back", env);
+      }
     } else if (prevStockStatus === "in_stock" && effStockStatus === "low_stock") {
-      const ttl = `⚠️ TÜKENİYOR (${stock_note || "Son ürünler"}): ${cleanTitle || existing?.title}`;
-      const msg = `${cleanStore} — ${price_try.toLocaleString("tr-TR")} ₺`;
-      await sendUserNtfy(db, workspace_id, ttl, msg, ["warning"], "price_drop", env);
+      if (await shouldSendProductAlert(db, pid, "low_stock", stock_note || "low", 24)) {
+        const ttl = `⚠️ TÜKENİYOR (${stock_note || "Son ürünler"}): ${cleanTitle || existing?.title}`;
+        const msg = `${cleanStore} — ${price_try.toLocaleString("tr-TR")} ₺`;
+        await sendUserNtfy(db, workspace_id, ttl, msg, ["warning"], "low_stock", env);
+      }
     }
-    // V2: Fiyat değişmediyse son 24 saat içinde gereksiz tekrar satırı yazma
+    // V2 + N1: Fiyat değişmediyse 24 saatte bir satır; aynı gün içinde daha düşük flaş fiyat görülürse min_price güncellenir!
     const lastHist = await db
-      .prepare("SELECT price_try, ts FROM price_history WHERE product_id = ?1 ORDER BY id DESC LIMIT 1")
+      .prepare("SELECT id, price_try, min_price, ts FROM price_history WHERE product_id = ?1 ORDER BY id DESC LIMIT 1")
       .bind(pid)
       .first();
     const lastAgeMs = lastHist?.ts ? Date.now() - new Date(lastHist.ts).getTime() : 999_999_999;
-    const priceChanged = !lastHist || Math.abs(Number(lastHist.price_try) - price_try) >= 0.5 || lastAgeMs > 24 * 3600_000;
-    if (priceChanged) {
+    const sameDay = lastHist?.ts && String(lastHist.ts).slice(0, 10) === now.slice(0, 10);
+    if (sameDay && price_try < Number(lastHist.min_price || lastHist.price_try)) {
+      await db.prepare("UPDATE price_history SET min_price = ?1, price_try = ?2 WHERE id = ?3")
+        .bind(price_try, price_try, lastHist.id).run();
+    } else if (!lastHist || Math.abs(Number(lastHist.price_try) - price_try) >= 0.5 || lastAgeMs > 24 * 3600_000) {
       await db
-        .prepare("INSERT INTO price_history (product_id, ts, price_try, usd_rate, source) VALUES (?1, ?2, ?3, ?4, ?5)")
+        .prepare("INSERT INTO price_history (product_id, ts, price_try, min_price, usd_rate, source) VALUES (?1, ?2, ?3, ?3, ?4, ?5)")
         .bind(pid, now, price_try, Math.max(1, usd_rate || 51), source || "cloud")
         .run();
     }
 
     const targetP = existing?.target_price_try != null ? Number(existing.target_price_try) : null;
     if (targetP && price_try <= targetP) {
-      const ttl = `🎯 Hedef Fiyat Yakalandı: ${title || existing?.title}`;
-      const msg = `Güncel: ${price_try.toLocaleString("tr-TR")} ₺ (Hedef: ${targetP.toLocaleString("tr-TR")} ₺) — ${cleanStore}`;
-      await sendAlerts(db, workspace_id, ttl, msg, primary_url);
-      await sendUserNtfy(db, workspace_id, ttl, msg, ["dart", "moneybag"], "price_drop", env);
+      if (await shouldSendProductAlert(db, pid, "target_hit", String(targetP), 24)) {
+        const ttl = `🎯 Hedef Fiyat Yakalandı: ${title || existing?.title}`;
+        const msg = `Güncel: ${price_try.toLocaleString("tr-TR")} ₺ (Hedef: ${targetP.toLocaleString("tr-TR")} ₺) — ${cleanStore}`;
+        await sendUserNtfy(db, workspace_id, ttl, msg, ["dart", "moneybag"], "target_hit", env);
+      }
     } else if (prevBest > 0 && price_try <= prevBest * 0.95) {
-      const dropPct = Math.round(((prevBest - price_try) / prevBest) * 100);
-      const ttl = `📉 %${dropPct} Fiyat Düşüşü: ${title || existing?.title}`;
-      const msg = `${prevBest.toLocaleString("tr-TR")} ₺ → ${price_try.toLocaleString("tr-TR")} ₺ (${cleanStore})`;
-      await sendAlerts(db, workspace_id, ttl, msg, primary_url);
-      await sendUserNtfy(db, workspace_id, ttl, msg, ["chart_with_downwards_trend"], "price_drop", env);
+      if (await shouldSendProductAlert(db, pid, "price_drop", String(Math.round(price_try)), 24)) {
+        const dropPct = Math.round(((prevBest - price_try) / prevBest) * 100);
+        const ttl = `📉 %${dropPct} Fiyat Düşüşü: ${title || existing?.title}`;
+        const msg = `${prevBest.toLocaleString("tr-TR")} ₺ → ${price_try.toLocaleString("tr-TR")} ₺ (${cleanStore})`;
+        await sendUserNtfy(db, workspace_id, ttl, msg, ["chart_with_downwards_trend"], "price_drop", env);
+      }
     }
   }
   return pid;
@@ -1776,6 +1822,39 @@ export default {
           const bRes = await handleBoutiquesRoute(request, env, path, method, activeUser, json);
           if (bRes) return bRes;
         }
+        // Y4: Asenkron mağaza arama / PC iş durumu sorgusu (GET /api/jobs/:id)
+        if (method === "GET" && path.startsWith("/api/jobs/")) {
+          const jid = Number(path.split("/").pop());
+          if (!jid) return json({ error: "Geçersiz job id" }, 400);
+          const row = await env.DB.prepare("SELECT id, kind, status, payload_json, result_json, error FROM scrape_jobs WHERE id = ?1").bind(jid).first();
+          if (!row) return json({ error: "İş bulunamadı" }, 404);
+          let result = null;
+          let payload = {};
+          try { result = row.result_json ? JSON.parse(row.result_json) : null; } catch {}
+          try { payload = row.payload_json ? JSON.parse(row.payload_json) : {}; } catch {}
+          let added = 0;
+          const candidates = [];
+          if (row.status === "done" && row.kind === "find_stores_pc" && result && payload.product_id) {
+            const nowIso = new Date().toISOString();
+            const refP = Number(payload.ref_price || 0);
+            const cat = String(payload.category || "fashion");
+            const srcTitle = String(payload.title || "");
+            for (const ofr of result.offers || []) {
+              if (Number(ofr.price_try || 0) > 0 && ofr.url) {
+                if (isStrictProductMatch(srcTitle, refP, ofr.title || ofr.store_name || "", ofr.url, Number(ofr.price_try), cat)) {
+                  await insertOffer(env.DB, Number(payload.product_id), ofr.store_name || "Mağaza", ofr.seller_name || ofr.store_name || "Mağaza", Number(ofr.price_try), ofr.url, nowIso, ofr);
+                  added++;
+                } else {
+                  candidates.push({ store_name: ofr.store_name || "Mağaza", title: ofr.title || ofr.store_name || "Benzer ilan", price_try: Number(ofr.price_try), url: ofr.url });
+                }
+              }
+            }
+            for (const c of result.candidates || []) {
+              if (c.url) candidates.push(c);
+            }
+          }
+          return json({ ok: true, id: row.id, status: row.status, added, candidates: candidates.slice(0, 6), error: row.error || "" });
+        }
         const mktRes = await handleMarketRoutes(request, env, path, method, activeUser, json);
         if (mktRes) return mktRes;
 
@@ -2076,32 +2155,42 @@ export default {
               added++;
             }
 
-            // 2. PC Ev-IP arama sonucunu 6.5 sn bekle
-            const waited = pcJobId ? await waitForJob(env.DB, pcJobId, 6500) : null;
+            // Y4: PC Ev-IP sonucunu kısa (3.5 sn) bekle; bitmediyse job_id dön ki arayüz 2 sn'de bir sorsun (sonuç asla kaybolmasın!)
+            const waited = pcJobId ? await waitForJob(env.DB, pcJobId, 3500) : null;
             const candidates = [];
             if (waited?.status === "done" && waited.result) {
               for (const ofr of waited.result.offers || []) {
                 if (Number(ofr.price_try || 0) > 0 && ofr.url) {
-                  await insertOffer(env.DB, pid, ofr.store_name || "Mağaza", ofr.seller_name || ofr.store_name || "Mağaza", Number(ofr.price_try), ofr.url, nowIso, ofr);
-                  added++;
+                  // Y4: PC'den gelen teklifleri Worker tarafında sıkı eşleşme kontrolünden geçir
+                  const strictOk = isStrictProductMatch(pRow.title, refPrice, ofr.title || ofr.store_name || "", ofr.url, Number(ofr.price_try), cat);
+                  if (strictOk) {
+                    await insertOffer(env.DB, pid, ofr.store_name || "Mağaza", ofr.seller_name || ofr.store_name || "Mağaza", Number(ofr.price_try), ofr.url, nowIso, ofr);
+                    added++;
+                  } else {
+                    candidates.push({ store_name: ofr.store_name || "Mağaza", title: ofr.title || ofr.store_name || "Benzer ilan", price_try: Number(ofr.price_try), url: ofr.url });
+                  }
                 }
               }
               for (const c of waited.result.candidates || []) {
                 if (c.url) candidates.push(c);
               }
             }
+            const pendingPc = Boolean(pcJobId && (!waited || waited.status === "timeout" || waited.status === "pending" || waited.status === "running"));
 
             return json({
               ok: true,
               category: cat,
               added,
+              pending: pendingPc,
+              job_id: pendingPc ? pcJobId : null,
               candidates: candidates.slice(0, 6),
-              message:
-                added > 0
-                  ? `${added} mağaza bulundu ve eklendi ✓${candidates.length ? ` (+${candidates.length} yakın aday)` : ""}`
-                  : candidates.length > 0
-                  ? `${candidates.length} yakın mağaza adayı bulundu — aşağıdan tek tıkla bağlayabilirsin.`
-                  : "Doğrudan eşleşme bulunamadı; PC açıksa tekrar dene veya alternatif linki elle bağla.",
+              message: pendingPc
+                ? "PC ev-IP'si diğer mağazaları tarıyor, sonuçlar gelince otomatik listelenecek..."
+                : added > 0
+                ? `${added} mağaza bulundu ve eklendi ✓${candidates.length ? ` (+${candidates.length} yakın aday)` : ""}`
+                : candidates.length > 0
+                ? `${candidates.length} yakın mağaza adayı bulundu — aşağıdan tek tıkla bağlayabilirsin.`
+                : "Doğrudan eşleşme bulunamadı; PC açıksa tekrar dene veya alternatif linki elle bağla.",
             });
           }
           // v10.1: Aynı Ürüne Alternatif Mağaza Linki Bağla (ör. Hiccup kendi sitesi)
@@ -2483,7 +2572,7 @@ export default {
         const users = (await env.DB.prepare("SELECT id, username, role FROM users").all()).results || [];
         for (const u of users) {
           const brief = await generateMorningBrief(env, u);
-          await sendUserNtfy(env.DB, u.id, "🗞️ Hayye Sabah Gazetesi", brief.headline, ["newspaper"], "price_drop", env);
+          await sendUserNtfy(env.DB, u.id, "🗞️ Hayye Sabah Gazetesi", brief.headline, ["newspaper"], "morning_brief", env);
         }
       } catch {}
       return;

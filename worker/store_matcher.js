@@ -24,67 +24,85 @@ const CATEGORY_DOMAINS = {
 
 export function detectProductCategory(title = "", url = "", folderName = "") {
   const hay = `${title} ${url} ${folderName}`.toLocaleLowerCase("tr-TR");
-  if (/parfüm|parfum|edp|edt|gratis|watsons|sephora|rossmann|kiko|mac\b|ruj|rimel|maskara|fondöten|krem|serum|tonik|şampuan|kozmetik|bakım|cilt|allık|kapatıcı|eveshop/.test(hay)) {
-    return "cosmetics";
-  }
-  if (/rtx|gtx|laptop|macbook|iphone|airpods|ipad|kulaklık|ssd|nvme|monitör|klavye|mouse|ps5|xbox|nintendo|vatan|itopya|incehesap|gaming\.gen|sinerji|mediamarkt|teknosa|işlemci|ekran\s*kart/.test(hay)) {
+  // Y11: Önce elektronik / ev aleti markaları kontrol edilir (Philips tıraş makinesi Kozmetik değil Elektronik/Ev!)
+  if (/\b(philips|braun|dyson|apple|samsung|sony|lg|asus|msi|lenovo|hp|dell|logitech|razer|steelseries|wraith|atk|hyperx|corsair|xiaomi|roborock|anker|jbl|bose|marshall|garmin|gopro|canon|nikon)\b/.test(hay)) {
+    if (/airfryer|kahve|espresso|blender|tost|süpürge|mutfak|ninja|ütü|buhar/.test(hay)) return "home";
     return "tech";
   }
-  if (/airfryer|dyson|kahve|blender|tost|süpürge|mutfak|ninja|philips|karaca|ikea|tencere|çaydanlık/.test(hay)) {
+  if (/rtx|gtx|laptop|macbook|iphone|airpods|ipad|kulaklık|ssd|nvme|monitör|klavye|mouse|ps5|xbox|nintendo|vatan|itopya|incehesap|gaming\.gen|sinerji|mediamarkt|teknosa|işlemci|ekran\s*kart|tıraş\s*makinesi|epilatör|saç\s*kurutma|düzleştirici/.test(hay)) {
+    return "tech";
+  }
+  if (/parfüm|parfum|edp|edt|gratis|watsons|sephora|rossmann|kiko|mac\b|ruj|rimel|maskara|fondöten|krem|serum|tonik|şampuan|kozmetik|cilt|allık|kapatıcı|eveshop/.test(hay)) {
+    return "cosmetics";
+  }
+  if (/airfryer|dyson|kahve|blender|tost|süpürge|mutfak|ninja|karaca|ikea|tencere|çaydanlık/.test(hay)) {
     return "home";
   }
   return "fashion";
 }
 
-// 3 Seviyeli Evrensel Stok Tespiti: in_stock | low_stock | out_of_stock
+// Y2: Ana ürün bloğunu çıkar (benzer/önerilen ürün kartlarını hariç tut)
+function extractPrimaryProductBlock(html = "") {
+  const raw = String(html || "");
+  const mainM = raw.match(/<main\b[^>]*>([\s\S]*?)<\/main>/i);
+  let block = mainM ? mainM[1] : raw.slice(0, 60000);
+  // "Benzer ürünler / İlginizi çekebilir / Önerilen" bölümlerinden sonrasını kes
+  const cutIdx = block.search(/(?:benzer\s+ürünler|ilginizi\s+çekebilir|bunları\s+da\s+beğenebilirsiniz|önerilen\s+ürünler|related[-_\s]?products|you\s+may\s+also\s+like)/i);
+  if (cutIdx > 1200) block = block.slice(0, cutIdx);
+  return block;
+}
+
+// 3 Seviyeli Evrensel Stok Tespiti: in_stock | low_stock | out_of_stock (+ stock_confidence)
 export function detectStockFromHtml(html = "", ldOffer = null) {
-  // 1. JSON-LD availability en güvenilir kaynak
+  // 1. JSON-LD availability en güvenilir yapısal kaynak
   const avail = String(ldOffer?.availability || "").toLowerCase();
   if (avail.includes("outofstock") || avail.includes("soldout") || avail.includes("discontinued")) {
-    return { in_stock: 0, stock_status: "out_of_stock", stock_note: "Stoklar Tükendi" };
+    return { in_stock: 0, stock_status: "out_of_stock", stock_note: "Stoklar Tükendi", stock_confidence: "high" };
   }
 
-  const raw = String(html || "");
-  // 2. HTML içinde belirgin "Tükendi / Gelince Haber Ver" sinyalleri
-  const outPatterns = [
-    /stoklar\s+tükendi/i,
-    /gelince\s+haber\s+ver/i,
-    /stokta\s+yok/i,
-    /stok\s+yok/i,
-    /ürün\s+tükendi/i,
-    /satışta\s+değil/i,
-    /"soldOut"\s*:\s*true/i,
-    /"isOutOfStock"\s*:\s*true/i,
-    /"inStock"\s*:\s*false/i,
-    /"available"\s*:\s*false/i,
-  ];
-  const hasOutSignal = outPatterns.some((re) => re.test(raw));
-  const hasAddToCart = /sepete\s+ekle|add\s+to\s+cart|hemen\s+al/i.test(raw);
-  // Trendyol/Shopify gibi sayfalarda JSON-LD InStock demiyorsa ve out sinyali baskınsa
-  if (hasOutSignal && !avail.includes("instock")) {
-    // Trendyol'da "Stoklar Tükendi" + "Gelince Haber Ver" varken "Sepete Ekle" olmayabilir
-    if (/stoklar\s+tükendi|gelince\s+haber\s+ver|"soldOut"\s*:\s*true|"isOutOfStock"\s*:\s*true|"available"\s*:\s*false/i.test(raw) || !hasAddToCart) {
-      const mOut = raw.match(/(stoklar\s+tükendi|stokta\s+yok|stok\s+yok|gelince\s+haber\s+ver|tükendi|bitti)/i);
-      return {
-        in_stock: 0,
-        stock_status: "out_of_stock",
-        stock_note: mOut ? mOut[1].trim() : "Stok Tükendi",
-      };
+  const primaryBlock = extractPrimaryProductBlock(html);
+  // Script/style etiketlerini temizleyerek sadece görünür metin blokunda arama yap (JSON içindeki tek varyant "available":false'a takılma!)
+  const visibleText = primaryBlock
+    .replace(/<script[\s\S]*?<\/script>/gi, " ")
+    .replace(/<style[\s\S]*?<\/style>/gi, " ")
+    .replace(/<[^>]+>/g, " ")
+    .replace(/\s+/g, " ");
+
+  // JSON-LD InStock diyorsa tüm ürünü asla tükendi sayma; sadece ana blokta "Son N ürün" varsa low_stock işaretle
+  if (avail.includes("instock") || avail.includes("limitedavailability")) {
+    const lowM = visibleText.match(/\b(son\s+\d{1,2}\s+(?:ürün|adet)|tükenmek\s+üzere)\b/i);
+    if (lowM) {
+      const label = lowM[1].trim();
+      return { in_stock: 1, stock_status: "low_stock", stock_note: label.charAt(0).toUpperCase() + label.slice(1), stock_confidence: "high" };
     }
+    return { in_stock: 1, stock_status: "in_stock", stock_note: "", stock_confidence: "high" };
   }
 
-  // 3. Azalan stok ("Son 2 ürün", "Son 3 adet", "Tükenmek üzere")
-  const lowM = raw.match(/\b(son\s+\d{1,2}\s+(?:ürün|adet)|tükenmek\s+üzere|tükeniyor)\b/i);
+  // 2. Yapısal veri yoksa yalnızca ana ürün bloğundaki görünür metinde tükendi kontrolü
+  const hasAddToCart = /\b(sepete\s+ekle|add\s+to\s+cart|hemen\s+al|satın\s+al)\b/i.test(visibleText);
+  const outM = visibleText.match(/\b(stoklar\s+tükendi|stokta\s+yok|stok\s+yok|ürün\s+tükendi|satışta\s+değil|gelince\s+haber\s+ver)\b/i);
+  if (outM && !hasAddToCart) {
+    return {
+      in_stock: 0,
+      stock_status: "out_of_stock",
+      stock_note: outM[1].trim(),
+      stock_confidence: "medium",
+    };
+  }
+
+  // 3. Azalan stok ("Son 2 ürün", "Son 3 adet") — yalnız ana ürün görünür metninde
+  const lowM = visibleText.match(/\b(son\s+\d{1,2}\s+(?:ürün|adet)|tükenmek\s+üzere)\b/i);
   if (lowM) {
     const label = lowM[1].trim();
     return {
       in_stock: 1,
       stock_status: "low_stock",
       stock_note: label.charAt(0).toUpperCase() + label.slice(1),
+      stock_confidence: "medium",
     };
   }
 
-  return { in_stock: 1, stock_status: "in_stock", stock_note: "" };
+  return { in_stock: 1, stock_status: "in_stock", stock_note: "", stock_confidence: hasAddToCart ? "high" : "low" };
 }
 
 function extractSizeUnit(text) {

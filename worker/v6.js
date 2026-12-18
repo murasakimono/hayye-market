@@ -1,6 +1,6 @@
 // Hayye Market v6.0.0 — Kasa & Piyasa, Portföy, Piyasa İddiası, Abonelik Bekçisi, Kargo Merkezi, Profil/Durum Duvarı & En İyi Av Oylaması
 import { sendWebPushToUser } from "./webpush.js";
-import { runAI } from "./market/v91.js";
+import { runAI, consumeGeminiBudget } from "./market/v91.js";
 
 function addMonthsClamped(year, month0, day, deltaMonths) {
   const targetM = month0 + deltaMonths;
@@ -746,7 +746,7 @@ export async function handleV6Routes(request, env, path, method, user, json) {
               "Bu görseldeki ana ürünü (marka, model, renk, kategori) Türkiye e-ticaret aramasında en iyi sonuç verecek şekilde kısa tek satır Türkçe/İngilizce yaz. Sadece ürün adını döndür.",
             max_tokens: 80,
           },
-          { estNeurons: 80 }
+          { estNeurons: 650 }
         );
         const txt = String(aiRes?.response || aiRes?.description || "").replace(/\s+/g, " ").trim();
         if (txt && txt.length >= 3) {
@@ -757,6 +757,9 @@ export async function handleV6Routes(request, env, path, method, user, json) {
 
     if (!apiKey) {
       return json({ error: "Workers AI Vision yanıt veremedi (günlük bütçe dolmuş olabilir veya görsel çok büyük)." }, 502);
+    }
+    if (!(await consumeGeminiBudget(env.DB, 20))) {
+      return json({ error: "Günlük Gemini görsel analiz sınırına (20/gün) ulaşıldı." }, 429);
     }
     try {
       const gr = await fetch(
@@ -1232,12 +1235,44 @@ export async function scrapeCloudEvents(db, citySlug = "istanbul") {
           const id = `cld-bubilet-${slug}-${relUrl.replace(/[^a-z0-9]/gi, "").slice(-32)}`;
           seenMap.set(relUrl, { id, name, cat, priceLabel, img, evUrl });
         }
-        for (const item of seenMap.values()) {
+        // Y9: Yeni Bubilet etkinliklerinin detay sayfasından JSON-LD Event (gerçek tarih, mekân, fiyat) çek (en fazla 12/tur)
+        const itemsArr = Array.from(seenMap.values());
+        let detailFetched = 0;
+        for (const item of itemsArr) {
+          const existingEv = await db.prepare("SELECT date_label, venue, price_label FROM webview_events WHERE id = ?1").bind(item.id).first();
+          let evDate = existingEv?.date_label && existingEv.date_label !== "Yakında" ? existingEv.date_label : "";
+          let evVenue = existingEv?.venue && existingEv.venue !== cityLabel ? existingEv.venue : "";
+          let evPrice = existingEv?.price_label && existingEv.price_label !== "Bubilet'te Gör" ? existingEv.price_label : item.priceLabel;
+          if (!evDate && detailFetched < 12) {
+            detailFetched++;
+            try {
+              const dr = await fetch(item.evUrl, { headers: { "User-Agent": "Mozilla/5.0 Chrome/131.0.0.0" } });
+              if (dr.ok) {
+                const dhtml = await dr.text();
+                const dblocks = dhtml.match(/<script[^>]+type=["']application\/ld\+json["'][^>]*>([\s\S]*?)<\/script>/gi) || [];
+                for (const dbk of dblocks) {
+                  try {
+                    const dp = JSON.parse(dbk.replace(/<script[^>]*>/i, "").replace(/<\/script>/i, "").trim());
+                    const arr = Array.isArray(dp) ? dp : dp["@graph"] ? dp["@graph"] : [dp];
+                    const evObj = arr.find((x) => /Event/i.test(String(x?.["@type"] || "")));
+                    if (evObj) {
+                      if (evObj.startDate) evDate = String(evObj.startDate).slice(0, 16).replace("T", " ");
+                      if (evObj.location?.name) evVenue = String(evObj.location.name).replace(/&quot;/g, '"').replace(/&amp;/g, "&").slice(0, 90);
+                      const ofr = Array.isArray(evObj.offers) ? evObj.offers[0] : evObj.offers;
+                      const pn = Number(ofr?.lowPrice || ofr?.price || 0);
+                      if (pn > 0) evPrice = `${Math.round(pn)} ₺`;
+                      break;
+                    }
+                  } catch {}
+                }
+              }
+            } catch {}
+          }
           await db.prepare(
             `INSERT OR REPLACE INTO webview_events (id, title, category, city, venue, date_label, price_label, image_url, url, source, updated_at)
              VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11)`
           )
-            .bind(item.id, item.name.slice(0, 140), item.cat, cityLabel, cityLabel, "Yakında", item.priceLabel, item.img, item.evUrl, "Bubilet", now)
+            .bind(item.id, item.name.slice(0, 140), item.cat, cityLabel, evVenue || cityLabel, evDate || "Yakında", evPrice, item.img, item.evUrl, "Bubilet", now)
             .run();
           count++;
         }
