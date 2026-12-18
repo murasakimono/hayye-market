@@ -318,7 +318,20 @@ function extractUniversalProduct(pageUrl) {
           if (String(it?.["@type"] || "").includes("Product")) {
             if (!title && it.name) title = String(it.name).trim();
             if (!imageUrl && it.image) {
-              imageUrl = Array.isArray(it.image) ? String(it.image[0] || "") : String(it.image?.url || it.image || "");
+              const pickImg = (v) => {
+                if (!v) return "";
+                if (typeof v === "string") {
+                  const s = v.trim();
+                  return s.startsWith("//") ? "https:" + s : s.startsWith("http") ? s : "";
+                }
+                if (Array.isArray(v)) {
+                  for (const x of v) { const u = pickImg(x); if (u) return u; }
+                  return "";
+                }
+                if (typeof v === "object") return pickImg(v.contentUrl) || pickImg(v.url) || pickImg(v.src) || pickImg(v.image) || "";
+                return "";
+              };
+              imageUrl = pickImg(it.image);
             }
             const offers = Array.isArray(it.offers) ? it.offers : it.offers ? [it.offers] : [];
             for (const o of offers) {

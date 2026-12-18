@@ -1096,7 +1096,20 @@ export async function scrapeCloudEvents(db, citySlug = "istanbul") {
             const name = String(ev.name || "").replace(/\s+/g, " ").trim();
             if (name.length < 3) continue;
             const evUrl = String(ev.url || t.url);
-            const img = Array.isArray(ev.image) ? String(ev.image[0] || "") : String(ev.image?.url || ev.image || "");
+            const pickImg = (v) => {
+              if (!v) return "";
+              if (typeof v === "string") {
+                const s = v.trim();
+                return s.startsWith("//") ? `https:${s}` : s.startsWith("http") ? s : "";
+              }
+              if (Array.isArray(v)) {
+                for (const x of v) { const u = pickImg(x); if (u) return u; }
+                return "";
+              }
+              if (typeof v === "object") return pickImg(v.contentUrl) || pickImg(v.url) || pickImg(v.src) || pickImg(v.image) || "";
+              return "";
+            };
+            const img = pickImg(ev.image);
             const venue = String(ev.location?.name || ev.location?.address?.addressLocality || cityLabel).slice(0, 90);
             const startRaw = String(ev.startDate || "").slice(0, 16).replace("T", " ");
             const offers = Array.isArray(ev.offers) ? ev.offers[0] : ev.offers;
