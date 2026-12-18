@@ -33,6 +33,7 @@ import {
   ShoppingBag,
   Sparkles,
   Square,
+  Store,
   Ticket,
   Trash2,
   TrendingDown,
@@ -43,6 +44,7 @@ import {
   Zap,
 } from 'lucide-react';
 import { api, isTauri } from './api';
+import { BoutiquesView } from './BoutiquesView';
 import { AuthGate } from './components/AuthGate';
 import { CompareModal } from './components/CompareModal';
 import { GamesHub } from './components/GamesHub';
@@ -86,7 +88,7 @@ import {
   fmtUsd,
 } from './types';
 
-type DockTab = 'discover' | 'stage' | 'gallery' | 'radar' | 'kasa' | 'group' | 'games' | 'shared' | 'moodboard' | 'orders';
+type DockTab = 'discover' | 'boutiques' | 'stage' | 'gallery' | 'radar' | 'kasa' | 'group' | 'games' | 'shared' | 'moodboard' | 'orders';
 type DiscoverCategory = 'all' | 'personal' | 'flash' | 'tech' | 'fashion' | 'cosmetics' | 'home';
 type StageCategory = 'all' | 'radar' | 'konser' | 'tiyatro' | 'standup' | 'tickets';
 type CurrencyMode = 'TRY' | 'USD' | 'GOLD' | 'DONER';
@@ -2165,6 +2167,15 @@ export default function App() {
           <GroupHub folders={folders} onToast={notify} onProductAdded={loadAll} />
         ) : activeTab === 'games' ? (
           <GamesHub isAdmin={currentUser.role === 'admin'} onToast={notify} />
+        ) : activeTab === 'boutiques' ? (
+          <BoutiquesView
+            onTrackUrl={async (url) => {
+              await api.trackFromUrl(activeFolder || 1, url);
+              await loadAll();
+              notify('Ürün butikten takibe alındı!');
+            }}
+            onToast={notify}
+          />
         ) : activeTab === 'discover' ? (
           <div className="space-y-5">
             {/* Tek Temiz Keşfet Sekme Çubuğu */}
@@ -2815,6 +2826,7 @@ export default function App() {
             [
               { id: 'gallery', label: 'Galeri', icon: LayoutGrid, badge: radarProducts.length },
               { id: 'discover', label: 'Keşfet', icon: Compass, badge: 0 },
+              { id: 'boutiques', label: 'Butikler', icon: Store, badge: 0 },
               { id: 'stage', label: 'Sahne', icon: Ticket, badge: radarEventCount },
               { id: 'kasa', label: 'Kasa', icon: Coins, badge: 0 },
               { id: 'group', label: 'Grup', icon: Share2, badge: 0 },
@@ -3058,6 +3070,67 @@ export default function App() {
                           })}
                         </div>
                       </div>
+                      {/* 🎨 Diğer Renkler (Ayrı Renk Şeridi — ikas / Shopify renk kardeşleri) */}
+                      {selected.color_variants && selected.color_variants.length > 1 && (
+                        <div className="p-3.5 rounded-2xl space-y-2" style={{ background: 'var(--surface-2)', border: '1px solid var(--border)' }}>
+                          <div className="text-[11px] font-bold flex items-center justify-between">
+                            <span>🎨 Diğer Renkler ({selected.color_variants.length})</span>
+                            <span className="text-[10px]" style={{ color: 'var(--muted)' }}>Her renk ayrı takip edilir</span>
+                          </div>
+                          <div className="flex flex-wrap gap-1.5">
+                            {selected.color_variants.map((cv) => (
+                              <div
+                                key={cv.url}
+                                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl text-[11px]"
+                                style={{
+                                  background: cv.is_current
+                                    ? 'color-mix(in srgb, var(--accent) 18%, var(--bg))'
+                                    : 'var(--bg)',
+                                  border: `1px solid ${cv.is_current ? 'var(--accent)' : 'var(--border)'}`,
+                                  opacity: cv.in_stock ? 1 : 0.55,
+                                }}
+                              >
+                                <span
+                                  className="font-semibold"
+                                  style={{
+                                    textDecoration: cv.in_stock ? 'none' : 'line-through',
+                                    color: cv.is_current ? 'var(--accent)' : 'var(--ink)',
+                                  }}
+                                >
+                                  {cv.name}
+                                </span>
+                                {!cv.in_stock && <span className="text-[9.5px] text-rose-400">Yok</span>}
+                                {!cv.is_current && (
+                                  <>
+                                    <button
+                                      type="button"
+                                      onClick={() => api.openExternal(cv.url)}
+                                      className="text-[10px] px-1.5 py-0.5 rounded-md cursor-pointer"
+                                      style={{ background: 'var(--surface-2)', color: 'var(--muted)' }}
+                                      title="Mağazada aç"
+                                    >
+                                      Aç
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={async () => {
+                                        await api.trackFromUrl(selected.folder_id || 1, cv.url);
+                                        await loadAll();
+                                        notify(`🎨 ${cv.name} rengi ayrı kart olarak takibe alındı!`);
+                                      }}
+                                      className="text-[10px] px-1.5 py-0.5 rounded-md font-bold cursor-pointer"
+                                      style={{ background: 'var(--accent)', color: 'var(--accent-ink)' }}
+                                      title="Bu rengi ayrı ürün olarak takibe al"
+                                    >
+                                      + Takip
+                                    </button>
+                                  </>
+                                )}
+                              </div>
+                            ))}
+                          </div>
+                        </div>
+                      )}
                       <SizeChartPanel
                         title={selected.title}
                         url={selected.primary_url}
@@ -4275,6 +4348,7 @@ export default function App() {
               </div>
               <div className="grid grid-cols-2 gap-2.5">
                 {[
+                  { label: 'Butikler & Mağazalar', icon: Store, run: () => setActiveTab('boutiques') },
                   { label: 'Sahne & Bilet', icon: Ticket, run: () => setActiveTab('stage') },
                   { label: 'Oyun Salonu (100₺)', icon: Gamepad2, run: () => setActiveTab('games') },
                   { label: 'Fırsat Radarı', icon: Flame, run: () => setActiveTab('radar') },

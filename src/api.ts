@@ -656,4 +656,20 @@ export const api = {
       '/api/barcode/lookup',
       { method: 'POST', body: JSON.stringify({ code }) }
     ),
+  getBoutiques: () => httpJson<{ ok: boolean; boutiques: any[] }>('/api/boutiques'),
+  addBoutique: (payload: { name?: string; url: string; category?: string; note?: string }) =>
+    httpJson<{ ok: boolean; id: number; platform: string; domain: string }>('/api/boutiques', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  saveBoutiquePref: (payload: { domain: string; is_favorite?: boolean; note?: string }) =>
+    httpJson<{ ok: boolean; is_favorite: boolean; note: string }>('/api/boutiques/pref', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  deleteBoutique: (id: number) => httpJson<{ ok: boolean }>(`/api/boutiques/${id}`, { method: 'DELETE' }),
+  previewBoutiqueDrops: (url: string) =>
+    httpJson<{ ok: boolean; platform?: string; items: any[]; error?: string }>(
+      `/api/boutiques/preview?url=${encodeURIComponent(url)}`
+    ),
 };

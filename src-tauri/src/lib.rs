@@ -624,8 +624,9 @@ fn open_external(url: String) -> Result<(), String> {
     let safe_url = parsed.as_str();
     #[cfg(target_os = "windows")]
     {
-        // cmd /C start kullanılmaz (komut enjeksiyonu ve & kesilmesi önlenir)
-        std::process::Command::new("explorer")
+        // rundll32 url.dll,FileProtocolHandler: virgül (Akakçe ,ID.html) ve & karakterlerini kesmeden varsayılan tarayıcıda açar
+        std::process::Command::new("rundll32")
+            .arg("url.dll,FileProtocolHandler")
             .arg(safe_url)
             .spawn()
             .map_err(|e| e.to_string())?;

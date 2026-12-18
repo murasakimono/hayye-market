@@ -78,6 +78,33 @@ export interface SizeVariant {
   cart_url: string | null;
 }
 
+export interface ColorVariant {
+  name: string;
+  url: string;
+  in_stock: boolean;
+  is_current?: boolean;
+}
+
+export interface BoutiqueItem {
+  id: number | null;
+  is_custom: boolean;
+  name: string;
+  url: string;
+  domain: string;
+  category: string;
+  platform: string;
+  is_favorite: boolean;
+  note: string;
+}
+
+export interface BoutiqueDropItem {
+  title: string;
+  price_try: number;
+  image_url: string;
+  url: string;
+  in_stock: boolean;
+}
+
 export interface UnitPriceInfo {
   amount: number;
   unit: string;
@@ -112,6 +139,7 @@ export interface ProductDetail {
   target_price_try: number | null;
   tracked_sizes: string;
   sizes: SizeVariant[];
+  color_variants?: ColorVariant[];
   quick_checkout_url: string | null;
   unit_price: UnitPriceInfo | null;
   best_new_try: number;

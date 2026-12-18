@@ -1,6 +1,6 @@
 [package]
 name = "hayye-market"
-version = "10.1.1"
+version = "10.2.0"
 description = "Hayye Market — Evrensel Fiyat, Stok & 2. El İlan Avcısı"
 authors = ["Metehan"]
 edition = "2021"

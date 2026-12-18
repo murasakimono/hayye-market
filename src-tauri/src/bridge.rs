@@ -650,7 +650,7 @@ pub fn spawn_bridge_server() {
                 } else if method == "GET" && path == "/manifest.webmanifest" {
                     ("200 OK", "application/manifest+json", MANIFEST_JSON.to_string())
                 } else if method == "GET" && path == "/ping" {
-                    ("200 OK", "application/json", r#"{"ok":true,"app":"Hayye Market","version":"10.1.1"}"#.to_string())
+                    ("200 OK", "application/json", r#"{"ok":true,"app":"Hayye Market","version":"10.2.0"}"#.to_string())
                 } else if method == "GET" && path == "/local-worker-key" {
                     // Yalnızca Brave eklentisi (veya cross-site olmayan yerel servis çalışanı) erişebilir
                     let ext_ok = origin_hdr == ALLOWED_EXT_ORIGIN

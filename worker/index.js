@@ -15,8 +15,9 @@ import { handleMarketRoutes, runMarketScoringBatch } from "./market/routes.js";
 import { refreshMarketNews, refreshIpoRunway, refreshFundamentals } from "./market/v91.js";
 import { generateMorningBrief, evaluateMatureOutcomes, maybeAutoTuneWeights } from "./market/v92.js";
 import { detectStockFromHtml, detectProductCategory, searchCategoryStores } from "./store_matcher.js";
+import { extractPlatformSizesAndColors, handleBoutiquesRoute } from "./boutiques.js";
 
-const VERSION = "10.1.1";
+const VERSION = "10.2.0";
 
 // #2.3 D1 tabanlı başarısız giriş deneme sınırı (sadece yanlış şifre sayılır, doğru girişte sıfırlanır)
 async function isLoginBlocked(db, ip) {
@@ -903,6 +904,8 @@ async function listProducts(db, user) {
     const avgTrust = offers.length ? Math.round(offers.reduce((a, b) => a + b.trust_score, 0) / offers.length) : 70;
     let sizes = [];
     try { sizes = JSON.parse(p.sizes_json || "[]"); } catch {}
+    let colorVariants = [];
+    try { colorVariants = JSON.parse(p.color_variants || "[]"); } catch {}
 
     return {
       id: p.id,
@@ -953,6 +956,7 @@ async function listProducts(db, user) {
       model_code: p.model_code || extractModelCode(p.title),
       wish_tag: p.wish_tag || "",
       personal_note: p.personal_note || "",
+      color_variants: colorVariants,
       list_price_try: p.list_price_try != null ? Number(p.list_price_try) : null,
       desire_score: Math.max(1, Math.min(5, Number(p.desire_score ?? 3))),
       legal_discount: computeLegalDiscountCheck(p.title, bestNew, p.list_price_try, history),
@@ -1150,12 +1154,24 @@ async function scrapeLayer1(urlStr) {
         || html.match(/class=["'][^"']*pt_v[89][^"']*["'][^>]*>([\s\S]*?)<\/span>/i);
       if (pm) priceTry = parseTrPrice(pm[1].replace(/<[^>]+>/g, "")) || 0;
     }
+    const platformExtra = extractPlatformSizesAndColors(urlStr, html);
+    if (!title && platformExtra.extraTitle) title = cleanProductTitle(platformExtra.extraTitle);
+    if (priceTry === 0 && platformExtra.extraPrice > 0) priceTry = platformExtra.extraPrice;
     if (priceTry > 0) {
       const stockInfo = detectStockFromHtml(html, bestLdOffer);
+      const finalSizes = platformExtra.sizes || [];
+      if (finalSizes.length > 0) {
+        const anyAvail = finalSizes.some((s) => s.in_stock);
+        stockInfo.in_stock = anyAvail ? 1 : 0;
+        stockInfo.stock_status = anyAvail ? "in_stock" : "out_of_stock";
+        stockInfo.stock_note = anyAvail ? "" : "Tükendi";
+      }
       return {
         ok: true, waf_blocked: false, title: title || host,
         image_url: imageUrl.startsWith("//") ? `https:${imageUrl}` : imageUrl,
-        price_try: priceTry, store_name: host, sizes: [], source: "cloud_layer1",
+        price_try: priceTry, store_name: host, sizes: finalSizes,
+        color_variants: platformExtra.color_variants || [],
+        source: platformExtra.platform ? `cloud_${platformExtra.platform.toLowerCase()}` : "cloud_layer1",
         ...stockInfo,
       };
     }
@@ -1257,7 +1273,7 @@ async function insertOffer(db, pid, storeName, sellerName, priceTry, url, nowIso
 async function upsertProduct(db, data, env = null) {
   const {
     workspace_id = 1, added_by = "Metehan", folder_id, title, image_url, primary_url,
-    store_name, seller_name, price_try, usd_rate, source, sizes, scrape_status, scrape_source,
+    store_name, seller_name, price_try, usd_rate, source, sizes, color_variants, scrape_status, scrape_source,
     in_stock = 1, stock_status = "in_stock", stock_note = "", personal_note = "",
   } = data;
   const now = new Date().toISOString();
@@ -1305,6 +1321,9 @@ async function upsertProduct(db, data, env = null) {
     pid = res.meta?.last_row_id;
   }
 
+  if (Array.isArray(color_variants) && color_variants.length > 0 && pid) {
+    await db.prepare("UPDATE products SET color_variants = ?1 WHERE id = ?2").bind(JSON.stringify(color_variants), pid).run();
+  }
   if (Array.isArray(sizes) && sizes.length > 0 && pid) {
     await db.prepare("UPDATE products SET sizes_json = ?1 WHERE id = ?2").bind(JSON.stringify(sizes), pid).run();
     const wRow = await db.prepare("SELECT watch_size, workspace_id, title FROM products WHERE id = ?1").bind(pid).first();
@@ -1753,6 +1772,10 @@ export default {
         if (v6Res) return v6Res;
         const v8Res = await handleV8Routes(request, env, path, method, activeUser, json);
         if (v8Res) return v8Res;
+        if (path.startsWith("/api/boutiques")) {
+          const bRes = await handleBoutiquesRoute(request, env, path, method, activeUser, json);
+          if (bRes) return bRes;
+        }
         const mktRes = await handleMarketRoutes(request, env, path, method, activeUser, json);
         if (mktRes) return mktRes;
 
@@ -1869,7 +1892,7 @@ export default {
                 title: l1.title, image_url: l1.image_url, primary_url: targetUrl,
                 store_name: l1.store_name, seller_name: l1.store_name,
                 price_try: l1.price_try, usd_rate: rates.usd_try, source: l1.source,
-                sizes: l1.sizes, scrape_status: "ok", scrape_source: l1.source,
+                sizes: l1.sizes, color_variants: l1.color_variants, scrape_status: "ok", scrape_source: l1.source,
                 in_stock: l1.in_stock ?? 1, stock_status: l1.stock_status || "in_stock", stock_note: l1.stock_note || "",
                 personal_note: personalNote,
               }, env);
@@ -1949,7 +1972,8 @@ export default {
                   folder_id: pRow.folder_id, title: l1.title || pRow.title, image_url: l1.image_url,
                   primary_url: pRow.primary_url, store_name: l1.store_name, seller_name: l1.store_name,
                   price_try: l1.price_try, usd_rate: rates.usd_try, source: l1.source,
-                  sizes: l1.sizes, scrape_status: "ok", scrape_source: l1.source,
+                  sizes: l1.sizes, color_variants: l1.color_variants, scrape_status: "ok", scrape_source: l1.source,
+                  in_stock: l1.in_stock ?? 1, stock_status: l1.stock_status || "in_stock", stock_note: l1.stock_note || "",
                 });
                 return json({ message: `Güncellendi: ${l1.price_try.toLocaleString("tr-TR")} ₺` });
               }
