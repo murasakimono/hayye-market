@@ -247,17 +247,34 @@ function isWafHost(urlStr) {
   }
 }
 
+const NON_MODEL_PREFIXES = new Set([
+  "BLUZ", "KAZAK", "PANTOLON", "JEAN", "ELBISE", "ETEK", "GOMLEK", "CEKET", "MONT", "HIRKA",
+  "SWEAT", "HOODIE", "TISORT", "TSHIRT", "ESOFMAN", "CANTA", "BOT", "TERLIK", "ATKI", "BERE",
+  "KREM", "SERUM", "PARFUM", "RUJ", "TONIK", "MASK", "SET", "KADIN", "ERKEK", "UNISEX",
+  "SIYAH", "BEYAZ", "MAVI", "YESIL", "PEMBE", "KIRMIZI", "SARI", "GRI", "BEJ", "KAHVE",
+  "FIT", "SLIM", "LOOSE", "WIDE", "HIGH", "LOW", "MID", "SIZE", "BEDEN", "NO", "KOD",
+  "YENI", "SEZON", "ADET", "PAKET", "GRAM", "ML", "LT", "CM", "MM",
+]);
+
 function extractModelCode(title) {
   const s = String(title || "");
+  // Giyim / butik ürünlerinde rastgele stok kodlarını (örn. "Bluz 00235", "2s6-3") teknik model kodu sanma!
+  if (/\b(bluz|kazak|tişört|tisort|tshirt|pantolon|jean|elbise|etek|gömlek|ceket|mont|hırka|sweat|hoodie|eşofman|tayt|şort|atlet|bikini|mayo|çorap)\b/i.test(s)) {
+    return "";
+  }
   const patterns = [
-    /\b([A-Z]{2,5}[- ]?\d{2,5}(?:\/[A-Z0-9]{1,4}|[A-Z]{1,4})?)\b/i,
     /\b(RTX\s?\d{4}(?:\s?(?:Ti|Super))?)\b/i,
-    /\b([A-Z0-9]{2,4}-[A-Z0-9]{2,6})\b/,
+    /\b([A-Z]{2,5}\d{3,5}(?:\/[A-Z0-9]{1,4}|-[A-Z0-9]{1,4})?)\b/,
+    /\b([A-Z]{2,4}-[A-Z0-9]{3,6})\b/,
   ];
   for (const re of patterns) {
     const m = s.match(re);
-    if (m && m[1] && m[1].length >= 4 && !/^(202\d|1000|2000|5000)$/i.test(m[1])) {
-      return m[1].toUpperCase().trim();
+    if (m && m[1] && m[1].length >= 5) {
+      const code = m[1].toUpperCase().trim();
+      const prefix = code.split(/[\s\-\/0-9]/)[0];
+      if (NON_MODEL_PREFIXES.has(prefix)) continue;
+      if (/^(202\d|1000|2000|5000)$/.test(code)) continue;
+      return code;
     }
   }
   return "";
@@ -1455,13 +1472,25 @@ export default {
             }
           } else if (jobRow?.kind === "cross_store" && jobPayload.product_id && Array.isArray(b.result.offers)) {
             const pid = Number(jobPayload.product_id);
+            const prodRow = await env.DB.prepare("SELECT title, model_code FROM products WHERE id = ?1").bind(pid).first();
             const existingMinRow = await env.DB.prepare("SELECT MIN(price_try) as m FROM offers WHERE product_id = ?1 AND price_try > 0").bind(pid).first();
             const refPrice = Number(existingMinRow?.m || 0);
+            const pTokens = String(prodRow?.title || "")
+              .toLocaleLowerCase("tr-TR")
+              .split(/[^a-zçğıöşü0-9]+/i)
+              .filter((w) => w.length >= 3);
             const cheapestByStore = new Map();
             for (const ofr of b.result.offers) {
               const pr = Number(ofr.price_try || 0);
               if (pr <= 0) continue;
-              if (refPrice > 0 && pr > refPrice * 2.2) continue;
+              // Hem 2.2x fahiş üst sınırı hem 0.45x alakasız ucuz aksesuar/ip alt sınırı uygula!
+              if (refPrice > 0 && (pr > refPrice * 2.2 || pr < refPrice * 0.45)) continue;
+              // Teklif URL/başlığında ürünle en az 2 anlamlı kelime eşleşmesi zorunlu
+              const hay = `${ofr.title || ""} ${ofr.url || ""}`.toLocaleLowerCase("tr-TR");
+              if (pTokens.length >= 2) {
+                const hits = pTokens.filter((tk) => hay.includes(tk)).length;
+                if (hits < 2) continue;
+              }
               const cleanName = cleanStoreName(ofr.store_name, ofr.url || "");
               const key = cleanName.toLowerCase();
               const prev = cheapestByStore.get(key);
