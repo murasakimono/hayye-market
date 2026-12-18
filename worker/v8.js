@@ -288,9 +288,10 @@ export async function handleV8Routes(request, env, path, method, user, json) {
 
   // 2. v8.0-b — Para Nehri (60 günlük yatay abonelik + özel gün + hedef akışı)
   if (path === "/api/money-river" && method === "GET") {
-    const [sRes, dRes] = await Promise.all([
+    const [sRes, dRes, ipoRes] = await Promise.all([
       env.DB.prepare("SELECT * FROM subscriptions WHERE user_id = ?1 AND active = 1").bind(user.id).all(),
       env.DB.prepare("SELECT * FROM special_dates WHERE user_id = ?1").bind(user.id).all(),
+      env.DB.prepare("SELECT id, company, symbol, stage, demand_end, price_try FROM mk_ipos WHERE stage IN ('talep','spk_onay') ORDER BY updated_at DESC LIMIT 6").all().catch(() => ({ results: [] })),
     ]);
 
     const today = new Date();
@@ -338,6 +339,18 @@ export async function handleV8Routes(request, env, path, method, user, json) {
           badge: "Özel Gün",
         });
       }
+    }
+
+    for (const ipo of ipoRes.results || []) {
+      timeline.push({
+        id: `ipo-${ipo.id}`,
+        kind: "ipo",
+        title: `🛫 Halka Arz: ${ipo.symbol || ipo.company}`,
+        amount_try: Math.round(Number(ipo.price_try || 0)),
+        date_iso: ipo.demand_end || new Date(todayUtc).toISOString().slice(0, 10),
+        days_left: ipo.stage === "talep" ? 2 : 7,
+        badge: ipo.stage === "talep" ? "Talep Toplama" : "SPK Onaylı",
+      });
     }
 
     timeline.sort((a, b) => a.days_left - b.days_left);

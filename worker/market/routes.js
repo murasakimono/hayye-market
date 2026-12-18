@@ -2,6 +2,13 @@
 // Pusula, Dosya, İzleme Listesi, BIST 100 Tarama/Adaylar, Sanal Portföy (Paper Trading) ve Yahoo Finance OHLCV besleyici.
 
 import { evaluateInstrument, DEFAULT_WEIGHTS } from "./engine.js";
+import {
+  computeNewsScoreForInstrument,
+  computeFundamentalScore,
+  handleMarketV91Routes,
+  refreshMarketNews,
+  refreshIpoRunway,
+} from "./v91.js";
 
 export const CORE_BIST_UNIVERSE = [
   { symbol: "XU100", kind: "index", name: "BIST 100 Endeksi", sector: "Endeks", katilim: 0 },
@@ -162,9 +169,16 @@ export async function runMarketScoringBatch(db, range = "2y", limit = 42) {
       .bind(st.id)
       .first();
 
+    const [newsScore, fundScore] = await Promise.all([
+      computeNewsScoreForInstrument(db, st.id).catch(() => null),
+      computeFundamentalScore(db, st.id, st.sector).catch(() => null),
+    ]);
+
     const ev = evaluateInstrument({
       bars,
       bistBars,
+      newsScore,
+      fundScore,
       prevSignal: prevSig ? { ...prevSig, days_held: 3 } : null,
       inPortfolio: false,
       weights: weightRow,
@@ -209,6 +223,9 @@ export async function handleMarketRoutes(request, env, path, method, user, json)
   if (!path.startsWith("/api/market")) return null;
   const now = new Date().toISOString();
   await ensureCoreInstruments(env.DB);
+
+  const v91Res = await handleMarketV91Routes(request, env, path, method, user, json);
+  if (v91Res) return v91Res;
 
   // 1. GET /api/market/overview — Pusula + Adaylar + Isınanlar + Sektör Riski + Portföy
   if (path === "/api/market/overview" && method === "GET") {
@@ -346,12 +363,14 @@ export async function handleMarketRoutes(request, env, path, method, user, json)
     const inst = await env.DB.prepare("SELECT * FROM mk_instruments WHERE symbol = ?1").bind(sym).first();
     if (!inst) return json({ error: "Enstrüman bulunamadı." }, 404);
 
-    const [barsRes, sigsRes, watchRow, portRow, xuInst] = await Promise.all([
+    const [barsRes, sigsRes, watchRow, portRow, xuInst, newsRes, fundRow] = await Promise.all([
       env.DB.prepare("SELECT * FROM mk_bars WHERE instrument_id = ?1 ORDER BY bar_date DESC LIMIT 220").bind(inst.id).all(),
       env.DB.prepare("SELECT * FROM mk_signals WHERE instrument_id = ?1 ORDER BY signal_date DESC LIMIT 60").bind(inst.id).all(),
       env.DB.prepare("SELECT id FROM mk_watch WHERE user_id = ?1 AND instrument_id = ?2").bind(user.id, inst.id).first(),
       env.DB.prepare("SELECT id FROM portfolio_holdings WHERE user_id = ?1 AND UPPER(asset_code) = ?2").bind(user.id, sym).first(),
       env.DB.prepare("SELECT id FROM mk_instruments WHERE symbol = 'XU100'").first(),
+      env.DB.prepare("SELECT * FROM mk_news WHERE instrument_id = ?1 ORDER BY published_at DESC LIMIT 12").bind(inst.id).all(),
+      env.DB.prepare("SELECT * FROM mk_fundamentals WHERE instrument_id = ?1 ORDER BY announced_at DESC LIMIT 1").bind(inst.id).first(),
     ]);
 
     const bars = (barsRes.results || []).reverse();
@@ -364,9 +383,16 @@ export async function handleMarketRoutes(request, env, path, method, user, json)
       ).results?.reverse() || [];
     }
 
+    const [newsScore, fundScore] = await Promise.all([
+      computeNewsScoreForInstrument(env.DB, inst.id).catch(() => null),
+      computeFundamentalScore(env.DB, inst.id, inst.sector).catch(() => null),
+    ]);
+
     const liveEval = evaluateInstrument({
       bars,
       bistBars,
+      newsScore,
+      fundScore,
       inPortfolio: Boolean(portRow),
     });
 
@@ -384,6 +410,8 @@ export async function handleMarketRoutes(request, env, path, method, user, json)
       evaluation: liveEval,
       bars: bars.slice(-120),
       signal_history: (sigsRes.results || []).reverse(),
+      news: newsRes.results || [],
+      fundamentals: fundRow || null,
     });
   }
 

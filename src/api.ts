@@ -616,4 +616,10 @@ export const api = {
       method: 'POST',
     }),
   refreshMarketData: () => httpJson<{ ok: boolean; scored: number; bist100_close: number }>('/api/market/refresh', { method: 'POST' }),
+  getMarketNews: () => httpJson<{ ok: boolean; items: any[] }>('/api/market/news'),
+  refreshMarketNews: () => httpJson<{ ok: boolean; inserted: number; ai_classified: number }>('/api/market/news/refresh', { method: 'POST' }),
+  refreshMarketFundamentals: () => httpJson<{ ok: boolean; updated: number }>('/api/market/fundamentals/refresh', { method: 'POST' }),
+  getMarketFunds: () => httpJson<{ ok: boolean; items: any[] }>('/api/market/funds'),
+  getMarketIpos: () => httpJson<{ ok: boolean; items: any[] }>('/api/market/ipos'),
+  refreshMarketIpos: () => httpJson<{ ok: boolean; count: number }>('/api/market/ipos/refresh', { method: 'POST' }),
 };

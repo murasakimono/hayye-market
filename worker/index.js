@@ -12,8 +12,9 @@ import {
 import { handleV6Routes, scrapeCloudEvents, sendUserNtfy, runDailySubscriptionNtfy } from "./v6.js";
 import { handlePublicV8Routes, handleV8Routes } from "./v8.js";
 import { handleMarketRoutes, runMarketScoringBatch } from "./market/routes.js";
+import { refreshMarketNews, refreshIpoRunway } from "./market/v91.js";
 
-const VERSION = "9.0.0";
+const VERSION = "9.1.0";
 
 // #2.3 D1 tabanlı başarısız giriş deneme sınırı (sadece yanlış şifre sayılır, doğru girişte sıfırlanır)
 async function isLoginBlocked(db, ip) {
@@ -1902,8 +1903,10 @@ export default {
   },
 
   async scheduled(event, env) {
-    // 0. Hafta içi 18:30 TR (15:30 UTC) BIST akşam puanlaması (Workers Paid)
+    // 0. Hafta içi 18:30 TR (15:30 UTC) BIST akşam puanlaması + KAP/RSS haber & halka arz (Workers Paid)
     if (event?.cron === "30 15 * * 1-5") {
+      try { await refreshMarketNews(env); } catch {}
+      try { await refreshIpoRunway(env.DB); } catch {}
       try { await runMarketScoringBatch(env.DB, "1y", 42); } catch {}
       return;
     }

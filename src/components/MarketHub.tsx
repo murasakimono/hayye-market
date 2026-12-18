@@ -15,6 +15,7 @@ import {
 } from 'lucide-react';
 import { api } from '../api';
 import { fmtTry } from '../types';
+import { IpoRunwayPanel, FundsPanel, MarketNewsPanel } from './MarketV91Panels';
 
 interface Props {
   onToast: (msg: string) => void;
@@ -33,6 +34,7 @@ export const MarketHub: React.FC<Props> = ({ onToast }) => {
   const [onlyMine, setOnlyMine] = useState(false);
   const [addSym, setAddSym] = useState('');
   const [selectedSym, setSelectedSym] = useState<string | null>(null);
+  const [view, setView] = useState<'pusula' | 'pist' | 'fonlar' | 'haber'>('pusula');
   const [dossier, setDossier] = useState<any>(null);
   const [dossierLoading, setDossierLoading] = useState(false);
   const [showFullCalc, setShowFullCalc] = useState(false);
@@ -339,6 +341,36 @@ export const MarketHub: React.FC<Props> = ({ onToast }) => {
                     </div>
                   </div>
                 )}
+
+                {/* v9.1: KAP / HABER İĞNELERİ & TEMEL ORANLAR */}
+                {(dossier?.fundamentals || (dossier?.news && dossier.news.length > 0)) && (
+                  <div className="pt-3 grid grid-cols-1 md:grid-cols-2 gap-3">
+                    {dossier?.fundamentals && (
+                      <div className="p-3 rounded-2xl space-y-1.5" style={{ background: 'var(--surface-2)', border: '1px solid var(--border)' }}>
+                        <div className="text-[11px] font-bold">📊 Temel Oranlar ({dossier.fundamentals.period})</div>
+                        <div className="grid grid-cols-3 gap-2 font-mono-num text-[11px]">
+                          <div><span style={{ color: 'var(--muted)' }}>F/K:</span> <strong>{dossier.fundamentals.pe_ratio ? Number(dossier.fundamentals.pe_ratio).toFixed(1) : '—'}</strong></div>
+                          <div><span style={{ color: 'var(--muted)' }}>PD/DD:</span> <strong>{dossier.fundamentals.pb_ratio ? Number(dossier.fundamentals.pb_ratio).toFixed(2) : '—'}</strong></div>
+                          <div><span style={{ color: 'var(--muted)' }}>ROE:</span> <strong>{dossier.fundamentals.roe_pct ? `%${dossier.fundamentals.roe_pct}` : '—'}</strong></div>
+                        </div>
+                      </div>
+                    )}
+                    {dossier?.news && dossier.news.length > 0 && (
+                      <div className="p-3 rounded-2xl space-y-1.5" style={{ background: 'var(--surface-2)', border: '1px solid var(--border)' }}>
+                        <div className="text-[11px] font-bold">📌 İlgili KAP &amp; Ekonomi Haberleri ({dossier.news.length})</div>
+                        <div className="space-y-1 max-h-28 overflow-y-auto">
+                          {dossier.news.slice(0, 5).map((n: any) => (
+                            <div key={n.id} className="text-[11px] flex items-center justify-between gap-2">
+                              <span className="truncate">
+                                {Number(n.direction) > 0.1 ? '🟢' : Number(n.direction) < -0.1 ? '🔴' : '⚪'} {n.title}
+                              </span>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                )}
               </div>
             )}
           </>
@@ -360,6 +392,35 @@ export const MarketHub: React.FC<Props> = ({ onToast }) => {
 
   return (
     <div className="space-y-5">
+      {/* Piyasa Alt Ekran Seçici (Pusula | Pist | Fonlar | Haber) */}
+      <div className="flex flex-wrap items-center gap-1.5">
+        {[
+          { id: 'pusula', label: '🧭 Pusula & Adaylar' },
+          { id: 'pist', label: '🛫 Halka Arz Pisti' },
+          { id: 'fonlar', label: '🏦 TEFAS Fonlar' },
+          { id: 'haber', label: '📰 Haber & KAP (AI)' },
+        ].map((t) => (
+          <button
+            key={t.id}
+            onClick={() => setView(t.id as any)}
+            className="px-3.5 py-1.5 rounded-full text-xs font-semibold cursor-pointer transition"
+            style={{
+              background: view === t.id ? 'var(--accent)' : 'var(--surface-2)',
+              color: view === t.id ? 'var(--accent-ink)' : 'var(--ink)',
+              border: '1px solid var(--border)',
+            }}
+          >
+            {t.label}
+          </button>
+        ))}
+      </div>
+
+      {view === 'pist' && <IpoRunwayPanel onToast={onToast} />}
+      {view === 'fonlar' && <FundsPanel onToast={onToast} />}
+      {view === 'haber' && <MarketNewsPanel onToast={onToast} onOpenStock={(sym) => openDossier(sym)} />}
+
+      {view === 'pusula' && (
+        <>
       {/* Tek Seferlik Uyarı Kartı */}
       {!disclaimerAck && (
         <div
@@ -698,6 +759,8 @@ export const MarketHub: React.FC<Props> = ({ onToast }) => {
       <div className="text-center text-[11px] opacity-60">
         Hayye’nin etiketleri kişisel analiz amaçlı tahmindir, yatırım tavsiyesi değildir.
       </div>
+        </>
+      )}
     </div>
   );
 };
