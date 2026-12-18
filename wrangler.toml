@@ -18,5 +18,8 @@ binding = "DB"
 database_name = "hayye-market-db"
 database_id = "73ba1d40-e496-4912-963c-48e7c4eeae51"
 
+[ai]
+binding = "AI"
+
 [triggers]
-crons = ["*/30 * * * *"]
+crons = ["*/30 * * * *", "30 15 * * 1-5", "30 5 * * 1-5"]

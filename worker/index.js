@@ -11,8 +11,9 @@ import {
 } from "./extras.js";
 import { handleV6Routes, scrapeCloudEvents, sendUserNtfy, runDailySubscriptionNtfy } from "./v6.js";
 import { handlePublicV8Routes, handleV8Routes } from "./v8.js";
+import { handleMarketRoutes, runMarketScoringBatch } from "./market/routes.js";
 
-const VERSION = "8.1.0";
+const VERSION = "9.0.0";
 
 // #2.3 D1 tabanlı başarısız giriş deneme sınırı (sadece yanlış şifre sayılır, doğru girişte sıfırlanır)
 async function isLoginBlocked(db, ip) {
@@ -1368,11 +1369,13 @@ export default {
         const activeUser = user || { id: 1, username: "metehan", display_name: "Metehan", role: "admin", partner_workspace_id: null };
         const visibleWs = await getVisibleWorkspaces(env.DB, activeUser);
 
-        // v6.0.0 & v8.0 Routes
+        // v6.0.0, v8.0 & v9.0 (Piyasa) Routes
         const v6Res = await handleV6Routes(request, env, path, method, activeUser, json);
         if (v6Res) return v6Res;
         const v8Res = await handleV8Routes(request, env, path, method, activeUser, json);
         if (v8Res) return v8Res;
+        const mktRes = await handleMarketRoutes(request, env, path, method, activeUser, json);
+        if (mktRes) return mktRes;
 
         // Admin Invite Codes & Users management
         if (path === "/api/auth/invites" && method === "GET") {
@@ -1898,7 +1901,12 @@ export default {
     }
   },
 
-  async scheduled(_event, env) {
+  async scheduled(event, env) {
+    // 0. Hafta içi 18:30 TR (15:30 UTC) BIST akşam puanlaması (Workers Paid)
+    if (event?.cron === "30 15 * * 1-5") {
+      try { await runMarketScoringBatch(env.DB, "1y", 42); } catch {}
+      return;
+    }
     // 1. Telegram indirim kanallarını tazele
     try { await refreshTelegramChannels(env.DB); } catch {}
     // 2. En uzun süredir güncellenmemiş 5 ürünü arka plan fiyat nöbetine (PC/Brave kuyruğu) at

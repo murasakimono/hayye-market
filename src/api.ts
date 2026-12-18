@@ -592,4 +592,28 @@ export const api = {
         items: { id: number; title: string; price_try: number; url: string; image_url: string; desire_score: number }[];
       }[];
     }>('/api/cart-autopilot'),
+
+  // v9.0: Hayye Piyasa (BIST, Pusula, Dosya, Terazi, Sanal Portföy)
+  getMarketOverview: () => httpJson<any>('/api/market/overview'),
+  getMarketInstrument: (symbol: string) => httpJson<any>(`/api/market/instrument/${encodeURIComponent(symbol)}`),
+  toggleMarketWatch: (symbol: string, action?: 'add' | 'toggle') =>
+    httpJson<{ ok: boolean; watched: boolean; symbol: string }>('/api/market/watch', {
+      method: 'POST',
+      body: JSON.stringify({ symbol, action }),
+    }),
+  dismissMarketCandidate: (instrument_id: number) =>
+    httpJson<{ ok: boolean }>('/api/market/candidate/dismiss', {
+      method: 'POST',
+      body: JSON.stringify({ instrument_id }),
+    }),
+  openPaperTrade: (symbol: string, amount_try = 10000) =>
+    httpJson<{ ok: boolean; symbol: string; entry_price_try: number; shares: number }>('/api/market/paper-trade', {
+      method: 'POST',
+      body: JSON.stringify({ symbol, amount_try }),
+    }),
+  closePaperTrade: (id: number) =>
+    httpJson<{ ok: boolean; pnl_try: number; pnl_pct: number }>(`/api/market/paper-trade/${id}/close`, {
+      method: 'POST',
+    }),
+  refreshMarketData: () => httpJson<{ ok: boolean; scored: number; bist100_close: number }>('/api/market/refresh', { method: 'POST' }),
 };

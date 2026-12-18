@@ -17,6 +17,7 @@ import { api } from '../api';
 import { fmtTry } from '../types';
 import { V8FinanceAddons } from './V8FinanceAddons';
 import { V8AutomationPanel } from './V8AutomationPanel';
+import { MarketHub } from './MarketHub';
 
 interface Props {
   onToast: (msg: string) => void;
@@ -48,7 +49,7 @@ const CARRIERS = [
 const CARGO_STEPS = ['Kargoya Verildi', 'Transferde', 'Dağıtımda', 'Teslim Edildi'];
 
 export const VaultFinanceHub: React.FC<Props> = ({ onToast }) => {
-  const [sub, setSub] = useState<'finance' | 'subs' | 'cargo' | 'river' | 'autopilot'>('finance');
+  const [sub, setSub] = useState<'market' | 'finance' | 'subs' | 'cargo' | 'river' | 'autopilot'>('market');
 
   // Finance + Portfolio + Predictions
   const [port, setPort] = useState<any>(null);
@@ -90,7 +91,8 @@ export const VaultFinanceHub: React.FC<Props> = ({ onToast }) => {
       {/* Sub-navigation */}
       <div className="flex flex-wrap items-center gap-2">
         {[
-          { id: 'finance', label: '💰 Piyasa, Portföy & İddia', icon: Coins },
+          { id: 'market', label: '🧭 Piyasa (BIST & Pusula)', icon: TrendingUp },
+          { id: 'finance', label: '💰 Altın, Döviz & Portföy', icon: Coins },
           { id: 'subs', label: `📦 Abonelik Bekçisi${subs?.items?.length ? ` (${subs.items.length})` : ''}`, icon: CreditCard },
           { id: 'cargo', label: `🧾 Kargo Merkezi${cargos.length ? ` (${cargos.length})` : ''}`, icon: Truck },
           { id: 'river', label: '🌊 Para Nehri & Kuponlar', icon: Wallet },
@@ -111,6 +113,9 @@ export const VaultFinanceHub: React.FC<Props> = ({ onToast }) => {
           </button>
         ))}
       </div>
+
+      {/* 0. v9.0: HAYYE PİYASA (BIST 100, Pusula, Dosya/Terazi, Sanal Portföy) */}
+      {sub === 'market' && <MarketHub onToast={onToast} />}
 
       {/* 1. PİYASA, PORTFÖY & GÜNÜN İDDİASI */}
       {sub === 'finance' && (

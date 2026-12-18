@@ -43,7 +43,7 @@ pub fn spawn_cloud_worker() {
                     .post(format!("{}/api/heartbeat", CLOUD_BASE))
                     .json(&serde_json::json!({
                         "worker_id": "pc",
-                        "meta": { "version": "8.1.0" }
+                        "meta": { "version": "9.0.0" }
                     }))
                     .send()
                     .await;
