@@ -1347,7 +1347,7 @@ export default function App() {
                   initial={{ opacity: 0, y: 8, scale: 0.96 }}
                   animate={{ opacity: 1, y: 0, scale: 1 }}
                   exit={{ opacity: 0, y: 6, scale: 0.96 }}
-                  className="absolute right-0 top-12 w-64 p-2 rounded-2xl glass-card shadow-2xl z-50 space-y-1"
+                  className="absolute right-0 top-12 w-64 max-h-[72vh] overflow-y-auto p-2 rounded-2xl glass-card shadow-2xl z-50 space-y-1"
                   style={{ background: 'var(--surface-solid)' }}
                 >
                   {THEMES.map((t) => (

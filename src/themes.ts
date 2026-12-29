@@ -9,7 +9,11 @@ export type ThemeId =
   | 'blue-lily'
   | 'blush-lily'
   | 'pastel-kittens'
-  | 'kitten-notebook';
+  | 'kitten-notebook'
+  | 'blue-lily-dark'
+  | 'blush-lily-dark'
+  | 'pastel-kittens-dark'
+  | 'kitten-notebook-dark';
 
 export interface ThemeDef {
   id: ThemeId;
@@ -96,6 +100,34 @@ export const THEMES: ThemeDef[] = [
     subtitle: 'Sıcak çizgili defter, bordo yıldız & kediler',
     isLight: true,
     swatch: ['#FAF6EC', '#9E2A3B', '#D6C7B2'],
+  },
+  {
+    id: 'blue-lily-dark',
+    name: 'Gece Zambak',
+    subtitle: 'Koyu gece laciverti & gümüş-mavi zambaklar',
+    isLight: false,
+    swatch: ['#0E1520', '#7FB0E0', '#3B6EA5'],
+  },
+  {
+    id: 'blush-lily-dark',
+    name: 'Gece Pembe Zambak',
+    subtitle: 'Koyu mürdüm kadife & yumuşak pembe zambaklar',
+    isLight: false,
+    swatch: ['#151015', '#E295AE', '#9E546D'],
+  },
+  {
+    id: 'pastel-kittens-dark',
+    name: 'Gece Pati & Çiçek',
+    subtitle: 'Sıcak koyu kakao, pastel lale & tatlı kediler',
+    isLight: false,
+    swatch: ['#161214', '#E6A0B5', '#9C6B7A'],
+  },
+  {
+    id: 'kitten-notebook-dark',
+    name: 'Gece Defteri',
+    subtitle: 'Koyu ceviz çizgili defter, yıldız & kediler',
+    isLight: false,
+    swatch: ['#151311', '#D97886', '#8C6E58'],
   },
 ];
 

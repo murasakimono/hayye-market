@@ -212,6 +212,83 @@
   --orb-3: transparent;
 }
 
+/* v11.3.0: Koyu Çiçekli & Defter Temaları (Göz Yormayan Gece Modu) */
+[data-theme="blue-lily-dark"] {
+  --bg: #0E1520;
+  --surface: rgba(18, 27, 40, 0.80);
+  --surface-solid: #121B28;
+  --surface-2: rgba(127, 176, 224, 0.08);
+  --ink: #EDF2F7;
+  --muted: #93A7BE;
+  --accent: #7FB0E0;
+  --accent-ink: #0A111A;
+  --accent-2: #A6C8EB;
+  --danger: #FB7185;
+  --border: rgba(127, 176, 224, 0.14);
+  --border-strong: rgba(127, 176, 224, 0.28);
+  --glass: rgba(16, 24, 36, 0.84);
+  --orb-1: transparent;
+  --orb-2: transparent;
+  --orb-3: transparent;
+}
+
+[data-theme="blush-lily-dark"] {
+  --bg: #151015;
+  --surface: rgba(29, 21, 28, 0.80);
+  --surface-solid: #1D151C;
+  --surface-2: rgba(226, 149, 174, 0.08);
+  --ink: #F5EEF1;
+  --muted: #AF9AA3;
+  --accent: #E295AE;
+  --accent-ink: #1A0F14;
+  --accent-2: #F0B6C8;
+  --danger: #FB7185;
+  --border: rgba(226, 149, 174, 0.15);
+  --border-strong: rgba(226, 149, 174, 0.28);
+  --glass: rgba(26, 18, 25, 0.84);
+  --orb-1: transparent;
+  --orb-2: transparent;
+  --orb-3: transparent;
+}
+
+[data-theme="pastel-kittens-dark"] {
+  --bg: #161214;
+  --surface: rgba(31, 25, 28, 0.80);
+  --surface-solid: #1F191C;
+  --surface-2: rgba(230, 160, 181, 0.08);
+  --ink: #F6EFEF;
+  --muted: #B29FA6;
+  --accent: #E6A0B5;
+  --accent-ink: #1B1215;
+  --accent-2: #F2C0CE;
+  --danger: #FB7185;
+  --border: rgba(230, 160, 181, 0.15);
+  --border-strong: rgba(230, 160, 181, 0.28);
+  --glass: rgba(27, 21, 24, 0.84);
+  --orb-1: transparent;
+  --orb-2: transparent;
+  --orb-3: transparent;
+}
+
+[data-theme="kitten-notebook-dark"] {
+  --bg: #151311;
+  --surface: rgba(28, 25, 22, 0.82);
+  --surface-solid: #1C1916;
+  --surface-2: rgba(217, 120, 134, 0.08);
+  --ink: #F3ECE1;
+  --muted: #A99D8E;
+  --accent: #D97886;
+  --accent-ink: #191112;
+  --accent-2: #E5A0AA;
+  --danger: #FB7185;
+  --border: rgba(214, 195, 165, 0.13);
+  --border-strong: rgba(214, 195, 165, 0.25);
+  --glass: rgba(25, 22, 19, 0.86);
+  --orb-1: transparent;
+  --orb-2: transparent;
+  --orb-3: transparent;
+}
+
 /* A2: Sayfa altı güvenli boşluk — Monogram ve alt dock son kartları asla kapatmasın */
 main {
   padding-bottom: calc(120px + env(safe-area-inset-bottom, 0px)) !important;
@@ -333,11 +410,15 @@ body {
   pointer-events: none;
 }
 
-/* Ferah açık temalarda bulanık karanlık orb parlamasını kapat */
+/* Ferah açık & koyu illüstrasyonlu temalarda bulanık orb parlamasını kapat */
 [data-theme="blue-lily"] .hayye-orb,
 [data-theme="blush-lily"] .hayye-orb,
 [data-theme="pastel-kittens"] .hayye-orb,
-[data-theme="kitten-notebook"] .hayye-orb {
+[data-theme="kitten-notebook"] .hayye-orb,
+[data-theme="blue-lily-dark"] .hayye-orb,
+[data-theme="blush-lily-dark"] .hayye-orb,
+[data-theme="pastel-kittens-dark"] .hayye-orb,
+[data-theme="kitten-notebook-dark"] .hayye-orb {
   display: none;
 }
 
@@ -363,7 +444,11 @@ body {
 [data-theme="blue-lily"] .hayye-grain,
 [data-theme="blush-lily"] .hayye-grain,
 [data-theme="pastel-kittens"] .hayye-grain,
-[data-theme="kitten-notebook"] .hayye-grain {
+[data-theme="kitten-notebook"] .hayye-grain,
+[data-theme="blue-lily-dark"] .hayye-grain,
+[data-theme="blush-lily-dark"] .hayye-grain,
+[data-theme="pastel-kittens-dark"] .hayye-grain,
+[data-theme="kitten-notebook-dark"] .hayye-grain {
   opacity: 0.012;
 }
 
@@ -371,7 +456,11 @@ body {
 [data-theme="blue-lily"] .hayye-theme-art,
 [data-theme="blush-lily"] .hayye-theme-art,
 [data-theme="pastel-kittens"] .hayye-theme-art,
-[data-theme="kitten-notebook"] .hayye-theme-art {
+[data-theme="kitten-notebook"] .hayye-theme-art,
+[data-theme="blue-lily-dark"] .hayye-theme-art,
+[data-theme="blush-lily-dark"] .hayye-theme-art,
+[data-theme="pastel-kittens-dark"] .hayye-theme-art,
+[data-theme="kitten-notebook-dark"] .hayye-theme-art {
   display: block;
 }
 
@@ -394,14 +483,37 @@ body {
     url('/themes/kitten-notebook.jpg') center / cover no-repeat;
 }
 
+[data-theme="blue-lily-dark"] .hayye-theme-art {
+  background: url('/themes/blue-lily-dark.jpg') center / cover no-repeat;
+}
+
+[data-theme="blush-lily-dark"] .hayye-theme-art {
+  background: url('/themes/blush-lily-dark.jpg') center / cover no-repeat;
+}
+
+[data-theme="pastel-kittens-dark"] .hayye-theme-art {
+  background: url('/themes/pastel-kittens-dark.jpg') center / cover no-repeat;
+}
+
+[data-theme="kitten-notebook-dark"] .hayye-theme-art {
+  background:
+    linear-gradient(to right, transparent 47px, rgba(217, 120, 134, 0.14) 47px, rgba(217, 120, 134, 0.14) 48px, transparent 48px),
+    repeating-linear-gradient(to bottom, transparent 0px, transparent 31px, rgba(214, 195, 165, 0.08) 31px, rgba(214, 195, 165, 0.08) 32px),
+    url('/themes/kitten-notebook-dark.jpg') center / cover no-repeat;
+}
+
 [data-theme="blue-lily"] .hayye-theme-art::after,
 [data-theme="blush-lily"] .hayye-theme-art::after,
 [data-theme="pastel-kittens"] .hayye-theme-art::after,
-[data-theme="kitten-notebook"] .hayye-theme-art::after {
+[data-theme="kitten-notebook"] .hayye-theme-art::after,
+[data-theme="blue-lily-dark"] .hayye-theme-art::after,
+[data-theme="blush-lily-dark"] .hayye-theme-art::after,
+[data-theme="pastel-kittens-dark"] .hayye-theme-art::after,
+[data-theme="kitten-notebook-dark"] .hayye-theme-art::after {
   content: '';
   position: absolute;
   inset: 0;
-  background: radial-gradient(ellipse 68% 72% at 50% 50%, color-mix(in srgb, var(--bg) 70%, transparent) 0%, transparent 100%);
+  background: radial-gradient(ellipse 68% 72% at 50% 50%, color-mix(in srgb, var(--bg) 68%, transparent) 0%, transparent 100%);
   pointer-events: none;
 }
 
