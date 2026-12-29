@@ -17,6 +17,7 @@ import {
   Gift,
   Globe,
   Heart,
+  Home,
   Layers,
   LayoutGrid,
   Menu,
@@ -45,6 +46,7 @@ import {
 } from 'lucide-react';
 import { api, isTauri } from './api';
 import { BoutiquesView } from './BoutiquesView';
+import { CeyizHub } from './components/CeyizHub';
 import { UnifiedHub } from './UnifiedHub';
 import { StyleStudioModal } from './StyleStudioModal';
 import { AuthGate } from './components/AuthGate';
@@ -90,7 +92,7 @@ import {
   fmtUsd,
 } from './types';
 
-type DockTab = 'discover' | 'boutiques' | 'stage' | 'gallery' | 'radar' | 'kasa' | 'group' | 'games' | 'shared' | 'moodboard' | 'orders';
+type DockTab = 'discover' | 'boutiques' | 'stage' | 'gallery' | 'radar' | 'kasa' | 'group' | 'games' | 'shared' | 'ceyiz' | 'moodboard' | 'orders';
 type DiscoverCategory = 'all' | 'personal' | 'flash' | 'tech' | 'fashion' | 'cosmetics' | 'home';
 type StageCategory = 'all' | 'radar' | 'konser' | 'tiyatro' | 'standup' | 'tickets';
 type CurrencyMode = 'TRY' | 'USD' | 'GOLD' | 'DONER';
@@ -1613,6 +1615,7 @@ export default function App() {
               {activeTab === 'group' && 'Grup — Durum Duvarı, En İyi Av & Sürpriz Listeler'}
               {activeTab === 'games' && 'Oyun Salonu — Aylık 100 ₺ Ödüllü'}
               {activeTab === 'shared' && 'Metehan × İlayda Ortak Pano'}
+              {activeTab === 'ceyiz' && 'Ortak Çeyiz & Ev Kurulumu'}
               {activeTab === 'moodboard' && 'Kombin & Ev Moodboard'}
               {activeTab === 'orders' && 'Aldıklarım & Garanti/Kargo'}
             </motion.h1>
@@ -1635,6 +1638,8 @@ export default function App() {
                 'Hayye Sepet Avı’nda ayın en yüksek puanını yap, 100 ₺ ödülü kap; ayrıca Günün Fiyat Tahmini’nde kâhinliğini test et.'}
               {activeTab === 'shared' &&
                 'İkiniz de telefondan/PC’den tek dokunuşla Al / Bekle / Pas oyu verin; bütçe çubuğu canlı güncellenir.'}
+              {activeTab === 'ceyiz' &&
+                'Oda oda ortak çeyiz listesi • Galeriyi kalabalıklaştırmadan fiyat takipli aday ürünler ve ortak favoriler.'}
               {activeTab === 'moodboard' &&
                 `Görsel stil & bütçe kolajı • ${moodProducts.length} parça toplam: ${fmtPrice(
                   moodProducts.reduce((a, b) => a + (b.best_new_try || 0), 0)
@@ -2369,6 +2374,13 @@ export default function App() {
           <GroupHub folders={folders} onToast={notify} onProductAdded={loadAll} />
         ) : activeTab === 'games' ? (
           <GamesHub isAdmin={currentUser.role === 'admin'} onToast={notify} />
+        ) : activeTab === 'ceyiz' && hasPartner ? (
+          <CeyizHub
+            currentUser={currentUser}
+            galleryProducts={products}
+            onNotify={notify}
+            onRefreshGallery={loadAll}
+          />
         ) : activeTab === 'boutiques' ? (
           <BoutiquesView
             onTrackUrl={async (url) => {
@@ -3051,6 +3063,7 @@ export default function App() {
               { id: 'group', label: 'Grup', icon: Share2, badge: 0 },
               { id: 'games', label: 'Oyun', icon: Gamepad2, badge: 0 },
               ...(hasPartner ? [{ id: 'shared' as DockTab, label: 'Ortak', icon: Users, badge: 0 }] : []),
+              ...(hasPartner ? [{ id: 'ceyiz' as DockTab, label: 'Çeyiz', icon: Home, badge: 0 }] : []),
             ] as const
           ).map((item) => {
             const Icon = item.icon;
@@ -4569,7 +4582,8 @@ export default function App() {
               { id: 'disc', label: 'Keşfet — Gerçek İndirim Akışına Git', hint: 'Canlı 120+ düşüş', icon: <PaletteIcons.Compass className="w-4 h-4" />, run: () => setActiveTab('discover') },
               { id: 'stg', label: 'Sahne — İstanbul Konser & Etkinlik Radarı', hint: 'Biletinial, Mobilet, Bubilet', icon: <Ticket className="w-4 h-4" />, run: () => setActiveTab('stage') },
               { id: 'gal', label: 'Koleksiyon & Lookbook', icon: <PaletteIcons.LayoutGrid className="w-4 h-4" />, run: () => setActiveTab('gallery') },
-              { id: 'shr', label: 'Metehan × İlayda Ortak Pano', icon: <PaletteIcons.Users className="w-4 h-4" />, run: () => setActiveTab('shared') },
+              ...(hasPartner ? [{ id: 'shr', label: 'Metehan × İlayda Ortak Pano', icon: <PaletteIcons.Users className="w-4 h-4" />, run: () => setActiveTab('shared') }] : []),
+              ...(hasPartner ? [{ id: 'cyz', label: 'Ortak Çeyiz & Ev Kurulumu', hint: 'Oda oda liste', icon: <Home className="w-4 h-4" />, run: () => setActiveTab('ceyiz') }] : []),
               { id: 'mb', label: 'Kombin & Ev Moodboard', icon: <PaletteIcons.Layers className="w-4 h-4" />, run: () => setActiveTab('moodboard') },
               { id: 'kasa', label: 'Kasa — Altın, Portföy, Abonelik & Kargo', icon: <Coins className="w-4 h-4" />, run: () => setActiveTab('kasa') },
               { id: 'ord', label: 'Aldıklarım & Garanti/Kargo', icon: <PaletteIcons.Package className="w-4 h-4" />, run: () => setActiveTab('orders') },
@@ -4719,6 +4733,7 @@ export default function App() {
                   { label: 'Oyun Salonu (100₺)', icon: Gamepad2, run: () => setActiveTab('games') },
                   { label: 'Fırsat Radarı', icon: Flame, run: () => setActiveTab('radar') },
                   ...(hasPartner ? [{ label: 'Ortak Pano', icon: Users, run: () => setActiveTab('shared') }] : []),
+                  ...(hasPartner ? [{ label: 'Ortak Çeyiz', icon: Home, run: () => setActiveTab('ceyiz') }] : []),
                   { label: 'Moodboard', icon: Layers, run: () => setActiveTab('moodboard') },
                   { label: 'Sipariş & Garanti', icon: Package, run: () => setActiveTab('orders') },
                   { label: 'Ürün Karşılaştır', icon: Scale, run: () => setShowCompare(true) },

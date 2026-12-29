@@ -406,3 +406,72 @@ export function fmtTry(v: number): string {
 export function fmtUsd(v: number): string {
   return '$' + new Intl.NumberFormat('en-US', { maximumFractionDigits: 0 }).format(Math.round(v));
 }
+
+// v11.1.0 — Ortak Çeyiz (Yalnızca Metehan & İlayda)
+export type CeyizPriority = 'critical' | 'important' | 'optional';
+
+export interface CeyizSummary {
+  total_items: number;
+  purchased_count: number;
+  gift_count: number;
+  spent_try: number;
+  estimated_remaining_try: number;
+  candidate_count: number;
+}
+
+export interface CeyizRoom {
+  id: number;
+  name: string;
+  icon: string;
+  sort_order: number;
+  total_items: number;
+  purchased_count: number;
+  gift_count: number;
+  spent_try: number;
+  estimated_remaining_try: number;
+  candidate_count: number;
+}
+
+export interface CeyizCandidate {
+  id: number;
+  item_id: number;
+  product_id: number | null;
+  title: string;
+  url: string;
+  image_url: string;
+  store_name: string;
+  manual_price_try: number | null;
+  live_price_try: number;
+  stock_status: 'in_stock' | 'low_stock' | 'out_of_stock' | string;
+  stock_note: string;
+  scrape_status: string;
+  last_scrape_at: string | null;
+  is_hidden_from_gallery: boolean;
+  price_drop_pct: number;
+  history: Array<{ ts: string; price_try: number }>;
+  note: string;
+  added_by: string;
+  like_metehan: boolean;
+  like_ilayda: boolean;
+  is_mutual: boolean;
+  created_at: string;
+}
+
+export interface CeyizItem {
+  id: number;
+  room_id: number;
+  sub_category: string;
+  title: string;
+  quantity_label: string;
+  priority: CeyizPriority;
+  is_purchased: boolean;
+  purchased_candidate_id: number | null;
+  purchased_price_try: number | null;
+  is_gift: boolean;
+  purchased_at: string | null;
+  purchased_note: string;
+  estimated_budget_try: number | null;
+  sort_order: number;
+  created_by: string;
+  candidates: CeyizCandidate[];
+}

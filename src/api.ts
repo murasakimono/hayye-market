@@ -773,4 +773,106 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ artist, songs }),
     }),
+
+  // v11.1.0 — Ortak Çeyiz (Yalnızca Metehan & İlayda)
+  getCeyizOverview: () =>
+    httpJson<{ summary: import('./types').CeyizSummary; rooms: import('./types').CeyizRoom[] }>('/api/ceyiz/overview'),
+  createCeyizRoom: (payload: { name: string; icon?: string }) =>
+    httpJson<{ ok: boolean; id: number; name: string; icon: string }>('/api/ceyiz/rooms', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  updateCeyizRoom: (id: number, payload: { name?: string; icon?: string }) =>
+    httpJson<{ ok: boolean }>(`/api/ceyiz/rooms/${id}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    }),
+  deleteCeyizRoom: (id: number) =>
+    httpJson<{ ok: boolean }>(`/api/ceyiz/rooms/${id}`, { method: 'DELETE' }),
+  getCeyizRoomItems: (roomId: number) =>
+    httpJson<{
+      room: { id: number; name: string; icon: string; sort_order: number };
+      sub_categories: string[];
+      items: import('./types').CeyizItem[];
+    }>(`/api/ceyiz/rooms/${roomId}/items`),
+  createCeyizItem: (payload: {
+    room_id: number;
+    sub_category: string;
+    title: string;
+    quantity_label?: string;
+    priority?: import('./types').CeyizPriority;
+    estimated_budget_try?: number | null;
+  }) =>
+    httpJson<{ ok: boolean; id: number }>('/api/ceyiz/items', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  updateCeyizItem: (
+    id: number,
+    payload: {
+      room_id?: number;
+      sub_category?: string;
+      title?: string;
+      quantity_label?: string;
+      priority?: import('./types').CeyizPriority;
+      estimated_budget_try?: number | null;
+    }
+  ) =>
+    httpJson<{ ok: boolean }>(`/api/ceyiz/items/${id}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    }),
+  purchaseCeyizItem: (
+    id: number,
+    payload: {
+      is_purchased: boolean;
+      purchased_candidate_id?: number | null;
+      purchased_price_try?: number | null;
+      is_gift?: boolean;
+      purchased_at?: string | null;
+      purchased_note?: string;
+    }
+  ) =>
+    httpJson<{ ok: boolean }>(`/api/ceyiz/items/${id}/purchase`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  deleteCeyizItem: (id: number) =>
+    httpJson<{ ok: boolean }>(`/api/ceyiz/items/${id}`, { method: 'DELETE' }),
+  addCeyizCandidate: (
+    itemId: number,
+    payload: {
+      url?: string;
+      existing_product_id?: number;
+      hide_from_gallery?: boolean;
+      title?: string;
+      manual_price_try?: number | null;
+      store_name?: string;
+      note?: string;
+    }
+  ) =>
+    httpJson<{ ok: boolean; id: number; product_id: number | null; mode?: string }>(
+      `/api/ceyiz/items/${itemId}/candidates`,
+      { method: 'POST', body: JSON.stringify(payload) }
+    ),
+  toggleCeyizCandidateLike: (candId: number) =>
+    httpJson<{ ok: boolean; like_metehan: boolean; like_ilayda: boolean; is_mutual: boolean }>(
+      `/api/ceyiz/candidates/${candId}/like`,
+      { method: 'POST' }
+    ),
+  updateCeyizCandidate: (
+    candId: number,
+    payload: { title?: string; note?: string; manual_price_try?: number | null; store_name?: string }
+  ) =>
+    httpJson<{ ok: boolean }>(`/api/ceyiz/candidates/${candId}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    }),
+  refreshCeyizCandidate: (candId: number) =>
+    httpJson<{ ok: boolean; mode?: string; queued_for?: string; price_try?: number }>(
+      `/api/ceyiz/candidates/${candId}/refresh`,
+      { method: 'POST' }
+    ),
+  deleteCeyizCandidate: (candId: number) =>
+    httpJson<{ ok: boolean }>(`/api/ceyiz/candidates/${candId}`, { method: 'DELETE' }),
 };

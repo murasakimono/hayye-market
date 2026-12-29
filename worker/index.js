@@ -20,8 +20,9 @@ import { handlePublicV105Routes, handleAuthedV105Routes, checkRateAlerts } from 
 import { handleAuthedV108Routes, resolveStoreWatchSize } from "./v10_8.js";
 import { handleAuthedV109Routes } from "./v10_9.js";
 import { handlePublicV110Routes, handleAuthedV110Routes } from "./v11_0.js";
+import { handleCeyizRoutes } from "./ceyiz.js";
 
-const VERSION = "11.0.0";
+const VERSION = "11.1.0";
 
 // #2.3 D1 tabanlı başarısız giriş deneme sınırı (sadece yanlış şifre sayılır, doğru girişte sıfırlanır)
 async function isLoginBlocked(db, ip) {
@@ -818,7 +819,7 @@ async function listProducts(db, user) {
 
   const [fRes, pRes, usrRes] = await Promise.all([
     db.prepare(`SELECT id, name FROM folders WHERE workspace_id IN (${placeholders})`).bind(...visibleIds).all(),
-    db.prepare(`SELECT * FROM products WHERE workspace_id IN (${placeholders}) ORDER BY id DESC`).bind(...visibleIds).all(),
+    db.prepare(`SELECT * FROM products WHERE workspace_id IN (${placeholders}) AND COALESCE(is_ceyiz, 0) = 0 ORDER BY id DESC`).bind(...visibleIds).all(),
     db.prepare("SELECT id, display_name FROM users").all(),
   ]);
 
@@ -830,9 +831,9 @@ async function listProducts(db, user) {
     // Y5: D1 100-parametre sınırına takılmamak için IN (?1...?N) yerine alt sorgu kullan!
     const cut30 = new Date(Date.now() - 35 * 86400_000).toISOString();
     const [oRes, uRes, hRes] = await Promise.all([
-      db.prepare(`SELECT * FROM offers WHERE product_id IN (SELECT id FROM products WHERE workspace_id IN (${placeholders})) ORDER BY price_try ASC`).bind(...visibleIds).all(),
-      db.prepare(`SELECT * FROM used_listings WHERE product_id IN (SELECT id FROM products WHERE workspace_id IN (${placeholders})) ORDER BY price_try ASC`).bind(...visibleIds).all(),
-      db.prepare(`SELECT * FROM price_history WHERE product_id IN (SELECT id FROM products WHERE workspace_id IN (${placeholders})) AND ts >= ?${visibleIds.length + 1} ORDER BY ts ASC`).bind(...visibleIds, cut30).all(),
+      db.prepare(`SELECT * FROM offers WHERE product_id IN (SELECT id FROM products WHERE workspace_id IN (${placeholders}) AND COALESCE(is_ceyiz, 0) = 0) ORDER BY price_try ASC`).bind(...visibleIds).all(),
+      db.prepare(`SELECT * FROM used_listings WHERE product_id IN (SELECT id FROM products WHERE workspace_id IN (${placeholders}) AND COALESCE(is_ceyiz, 0) = 0) ORDER BY price_try ASC`).bind(...visibleIds).all(),
+      db.prepare(`SELECT * FROM price_history WHERE product_id IN (SELECT id FROM products WHERE workspace_id IN (${placeholders}) AND COALESCE(is_ceyiz, 0) = 0) AND ts >= ?${visibleIds.length + 1} ORDER BY ts ASC`).bind(...visibleIds, cut30).all(),
     ]);
     oRows = oRes.results || [];
     uRows = uRes.results || [];
@@ -1368,7 +1369,7 @@ async function upsertProduct(db, data, env = null) {
   const {
     workspace_id = 1, added_by = "Metehan", folder_id, title, image_url, primary_url,
     store_name, seller_name, price_try, usd_rate, source, sizes, color_variants, scrape_status, scrape_source,
-    in_stock = 1, stock_status = "in_stock", stock_note = "", personal_note = "",
+    in_stock = 1, stock_status = "in_stock", stock_note = "", personal_note = "", is_ceyiz = 0,
   } = data;
   const now = new Date().toISOString();
   const cleanTitle = title ? cleanProductTitle(title) : "";
@@ -1408,9 +1409,9 @@ async function upsertProduct(db, data, env = null) {
   } else {
     const autoFolder = await resolveAutoFolderId(db, workspace_id, folder_id || 1, cleanTitle, primary_url);
     const res = await db
-      .prepare(`INSERT INTO products (workspace_id, added_by, folder_id, title, image_url, primary_url, updated_at, last_scrape_status, last_scrape_at, last_scrape_source, model_code, personal_note)
-                VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?7, ?9, ?10, ?11)`)
-      .bind(workspace_id, added_by, autoFolder, cleanTitle || "Takip Edilen Ürün", image_url || "", primary_url || "", now, scrape_status || "ok", scrape_source || source || "", modelCode, String(personal_note || "").slice(0, 200))
+      .prepare(`INSERT INTO products (workspace_id, added_by, folder_id, title, image_url, primary_url, updated_at, last_scrape_status, last_scrape_at, last_scrape_source, model_code, personal_note, is_ceyiz)
+                VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?7, ?9, ?10, ?11, ?12)`)
+      .bind(workspace_id, added_by, autoFolder, cleanTitle || "Takip Edilen Ürün", image_url || "", primary_url || "", now, scrape_status || "ok", scrape_source || source || "", modelCode, String(personal_note || "").slice(0, 200), is_ceyiz ? 1 : 0)
       .run();
     pid = res.meta?.last_row_id;
   }
@@ -2752,6 +2753,12 @@ export default {
         if (method === "GET" && path === "/api/sessions") {
           return json((await env.DB.prepare("SELECT * FROM webview_sessions").all()).results || []);
         }
+
+        // Ortak Çeyiz (Yalnızca Metehan & İlayda)
+        const ceyizRes = await handleCeyizRoutes(request, env, path, method, activeUser, {
+          json, fetchMarketRates, isWafHost, scrapeLayer1, upsertProduct, enqueueJob, waitForJob, sendUserNtfy,
+        });
+        if (ceyizRes) return ceyizRes;
 
         // Faz A & B Extras (Wishlist, Shared Lists, Group Deals/Polls, Games, Daily Guess, Telegram, Aktüel, DH)
         const extraRes = await handleAuthedExtras(request, env, path, method, activeUser, json, sendAlerts);
