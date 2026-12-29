@@ -5,22 +5,35 @@ import {
   ArrowLeft,
   Bath,
   Bed,
+  Box,
   Check,
+  Coffee,
   DoorOpen,
   Droplets,
   Edit3,
   ExternalLink,
+  Flame,
+  Flower2,
   Gift,
   Heart,
+  HeartPulse,
   Home,
+  Lamp,
+  LayoutGrid,
   Link2,
+  List,
   Package,
+  Plug,
   Plus,
   RefreshCw,
+  Scale,
   Search,
+  Shirt,
+  Snowflake,
   Sofa,
   Sparkles,
   Trash2,
+  Tv,
   Utensils,
   Wrench,
   X,
@@ -84,6 +97,79 @@ function stockBadge(c: CeyizCandidate) {
   return null;
 }
 
+function formatQty(raw: string): string {
+  return String(raw || '1').replace(/^(\d+)\.0+$/, '$1').trim();
+}
+
+function getItemVisual(
+  title: string,
+  subCategory: string
+): { Icon: React.ComponentType<{ className?: string }>; tint: string; fg: string } {
+  const s = `${title} ${subCategory}`.toLowerCase();
+  if (/çay|kahve|espresso|semaver|cezve|kupa|mug|fincan|termos/.test(s)) {
+    return { Icon: Coffee, tint: 'rgba(217,119,6,0.16)', fg: '#D97706' };
+  }
+  if (/buzdolab|donduruc|klima|vantilatör|buz kalıb/.test(s)) {
+    return { Icon: Snowflake, tint: 'rgba(56,189,248,0.16)', fg: '#38BDF8' };
+  }
+  if (/fırın|ocak|tost|airfryer|mikrodalga|waffle|tencere|tava|düdüklü|sahan|nihale|borcam|kek|davlumbaz/.test(s)) {
+    return { Icon: Flame, tint: 'rgba(244,63,94,0.15)', fg: '#F43F5E' };
+  }
+  if (/bulaşık|su arıt|çamaşır|kurutma|kettle|su ısıt|sürahi|bardak|sabun|duş|havlu|paspas|klozet|tuvalet|banyo/.test(s)) {
+    return { Icon: Droplets, tint: 'rgba(14,165,233,0.16)', fg: '#0EA5E9' };
+  }
+  if (/televizyon|smart tv|soundbar|ses sistemi|projeksiyon|modem|wi-fi|priz|kablo|şarj/.test(s)) {
+    return { Icon: Tv, tint: 'rgba(139,92,246,0.16)', fg: '#8B5CF6' };
+  }
+  if (/avize|lambader|abajur|lamba|aydınlat|ampul|fener|led|mum/.test(s)) {
+    return { Icon: Lamp, tint: 'rgba(245,158,11,0.16)', fg: '#F59E0B' };
+  }
+  if (/koltuk|kanepe|çekyat|berjer|puf|sehpa|masa|sandalye|konsol|vitrin|tv ünitesi|kitaplık/.test(s)) {
+    return { Icon: Sofa, tint: 'rgba(20,184,166,0.15)', fg: '#14B8A6' };
+  }
+  if (/yatak|baza|yorgan|yastık|nevresim|çarşaf|pike|alez|battaniye|komodin|gardırop|şifonyer/.test(s)) {
+    return { Icon: Bed, tint: 'rgba(168,85,247,0.15)', fg: '#A855F7' };
+  }
+  if (/yemek|tabak|çatal|kaşık|bıçak|kahvaltı|salata|sosluk|pasta|tepsi|rende|süzgeç|mikser|blender|sıkacak|mutfak|sofra/.test(s)) {
+    return { Icon: Utensils, tint: 'rgba(234,88,12,0.14)', fg: '#EA580C' };
+  }
+  if (/saksı|bitki|çiçek|vazo|dekor|koku|difüzör|tablo|ayna|saat/.test(s)) {
+    return { Icon: Flower2, tint: 'rgba(236,72,153,0.15)', fg: '#EC4899' };
+  }
+  if (/süpürge|mop|vileda|temizlik|bez|kova|eldiven|utu|ütü|deterjan|tüy/.test(s)) {
+    return { Icon: Sparkles, tint: 'rgba(16,185,129,0.15)', fg: '#10B981' };
+  }
+  if (/matkap|alet|tamir|çekiç|tornavida|merdiven|metre|bant|vida|dübel|maket/.test(s)) {
+    return { Icon: Wrench, tint: 'rgba(100,116,139,0.18)', fg: '#94A3B8' };
+  }
+  if (/tartı/.test(s)) {
+    return { Icon: Scale, tint: 'rgba(6,182,212,0.15)', fg: '#06B6D4' };
+  }
+  if (/ilk yardım|deprem|acil/.test(s)) {
+    return { Icon: HeartPulse, tint: 'rgba(239,68,68,0.16)', fg: '#EF4444' };
+  }
+  if (/askı|elbise|bornoz|perde|halı|yolluk|kırlent|şal|örtü|önlük|terlik|dikiş/.test(s)) {
+    return { Icon: Shirt, tint: 'rgba(217,70,239,0.14)', fg: '#D946EF' };
+  }
+  if (/pil|elektrik/.test(s)) {
+    return { Icon: Plug, tint: 'rgba(234,179,8,0.15)', fg: '#EAB308' };
+  }
+  if (/saklama|kavanoz|baharat|kutu|hurç|düzenleyici|organizer|sepet|çöp|ekmek|valiz|kaşıklık/.test(s)) {
+    return { Icon: Box, tint: 'rgba(120,113,108,0.16)', fg: '#A8A29E' };
+  }
+  return { Icon: Home, tint: 'rgba(99,102,241,0.14)', fg: '#818CF8' };
+}
+
+function bestCandidateCover(item: CeyizItem): string {
+  const withImg = item.candidates.filter((c) => c.image_url);
+  if (withImg.length === 0) return '';
+  const mutual = withImg.find((c) => c.is_mutual);
+  if (mutual) return mutual.image_url;
+  const liked = withImg.find((c) => c.like_metehan || c.like_ilayda);
+  if (liked) return liked.image_url;
+  return withImg[0].image_url;
+}
+
 function bestCandidatePreview(item: CeyizItem): { price: number; mutual: boolean; count: number } {
   const count = item.candidates.length;
   if (count === 0) return { price: item.estimated_budget_try || 0, mutual: false, count: 0 };
@@ -117,6 +203,17 @@ export const CeyizHub: React.FC<CeyizHubProps> = ({
   const [statusFilter, setStatusFilter] = useState<'all' | 'missing' | 'purchased' | 'with_candidates'>('all');
   const [priorityFilter, setPriorityFilter] = useState<'all' | CeyizPriority>('all');
   const [subFilter, setSubFilter] = useState<string>('all');
+  const [viewMode, setViewMode] = useState<'grid' | 'list'>(() => {
+    try {
+      return localStorage.getItem('hayye_ceyiz_view') === 'list' ? 'list' : 'grid';
+    } catch {
+      return 'grid';
+    }
+  });
+  const toggleViewMode = (next: 'grid' | 'list') => {
+    setViewMode(next);
+    try { localStorage.setItem('hayye_ceyiz_view', next); } catch {}
+  };
 
   // Modals
   const [showRoomModal, setShowRoomModal] = useState(false);
@@ -750,6 +847,35 @@ export const CeyizHub: React.FC<CeyizHubProps> = ({
                     {t.label}
                   </button>
                 ))}
+                <div
+                  className="ml-1 flex items-center p-0.5 rounded-full shrink-0"
+                  style={{ background: 'var(--surface-2)', border: '1px solid var(--border)' }}
+                >
+                  <button
+                    type="button"
+                    onClick={() => toggleViewMode('grid')}
+                    className="p-1.5 rounded-full cursor-pointer transition"
+                    style={{
+                      background: viewMode === 'grid' ? 'var(--ink)' : 'transparent',
+                      color: viewMode === 'grid' ? 'var(--bg)' : 'var(--muted)',
+                    }}
+                    title="Vitrin Kart Görünümü"
+                  >
+                    <LayoutGrid className="w-3.5 h-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => toggleViewMode('list')}
+                    className="p-1.5 rounded-full cursor-pointer transition"
+                    style={{
+                      background: viewMode === 'list' ? 'var(--ink)' : 'transparent',
+                      color: viewMode === 'list' ? 'var(--bg)' : 'var(--muted)',
+                    }}
+                    title="Liste Görünümü"
+                  >
+                    <List className="w-3.5 h-3.5" />
+                  </button>
+                </div>
               </div>
             </div>
 
@@ -823,8 +949,141 @@ export const CeyizHub: React.FC<CeyizHubProps> = ({
               Filtreye uyan kalem bulunamadı.
             </div>
           ) : (
-            <div className="space-y-4">
+            <div className="space-y-6">
               {filteredGrouped.map(([subName, items]) => (
+                viewMode === 'grid' ? (
+                  <section key={subName} className="space-y-3">
+                    <div className="flex items-center gap-3 px-1">
+                      <h3 className="text-xs sm:text-sm font-bold tracking-tight shrink-0">{subName}</h3>
+                      <div className="h-px flex-1" style={{ background: 'var(--border-strong)' }} />
+                      <span
+                        className="px-2 py-0.5 rounded-full text-[10px] font-mono-num font-semibold shrink-0"
+                        style={{ background: 'var(--surface-2)', color: 'var(--muted)', border: '1px solid var(--border)' }}
+                      >
+                        {items.filter((i) => i.is_purchased).length} / {items.length}
+                      </span>
+                    </div>
+
+                    <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3">
+                      {items.map((item) => {
+                        const pm = PRIORITY_META[item.priority];
+                        const prev = bestCandidatePreview(item);
+                        const coverUrl = bestCandidateCover(item);
+                        const vis = getItemVisual(item.title, item.sub_category);
+                        const VIcon = vis.Icon;
+                        return (
+                          <div
+                            key={item.id}
+                            onClick={() => setSelectedItemId(item.id)}
+                            className={`glass-card rounded-2xl overflow-hidden cursor-pointer group flex flex-col transition duration-200 hover:-translate-y-0.5 ${item.is_purchased ? 'opacity-80' : ''}`}
+                            style={{ border: '1px solid var(--border)' }}
+                          >
+                            {/* Visual Cover / Tinted Icon Badge */}
+                            <div
+                              className="relative h-28 sm:h-32 overflow-hidden flex items-center justify-center"
+                              style={{
+                                background: coverUrl
+                                  ? 'var(--surface-2)'
+                                  : `radial-gradient(circle at 50% 42%, ${vis.tint}, transparent 75%), var(--surface-2)`,
+                              }}
+                            >
+                              {coverUrl ? (
+                                <>
+                                  <img
+                                    src={coverUrl}
+                                    alt={item.title}
+                                    className="w-full h-full object-cover transition duration-300 group-hover:scale-105"
+                                    referrerPolicy="no-referrer"
+                                  />
+                                  <div className="absolute inset-0 bg-gradient-to-t from-black/75 via-black/15 to-transparent" />
+                                  <div className="absolute bottom-2 left-2.5 right-2.5 flex items-end justify-between gap-1">
+                                    {prev.price > 0 ? (
+                                      <span className="text-xs font-bold font-mono-num text-white drop-shadow">
+                                        {fmtTry(prev.price)}
+                                      </span>
+                                    ) : <span />}
+                                    {prev.mutual && (
+                                      <span className="px-1.5 py-0.5 rounded-full text-[9px] font-bold bg-pink-500/90 text-white">
+                                        💘 Ortak
+                                      </span>
+                                    )}
+                                  </div>
+                                </>
+                              ) : (
+                                <div
+                                  className="w-12 h-12 rounded-2xl flex items-center justify-center transition duration-200 group-hover:scale-110"
+                                  style={{ background: vis.tint, color: vis.fg, border: `1px solid ${vis.tint}` }}
+                                >
+                                  <VIcon className="w-6 h-6" />
+                                </div>
+                              )}
+
+                              {/* Top-Left Priority Pill */}
+                              <span
+                                className="absolute top-2 left-2 px-2 py-0.5 rounded-full text-[9px] font-bold backdrop-blur-md"
+                                style={{ background: coverUrl ? 'rgba(0,0,0,0.55)' : pm.bg, color: coverUrl ? '#fff' : pm.color }}
+                              >
+                                {pm.label}
+                              </span>
+
+                              {/* Top-Right Check Button */}
+                              <button
+                                type="button"
+                                onClick={(e) => quickTogglePurchased(item, e)}
+                                className="absolute top-2 right-2 w-6 h-6 rounded-full flex items-center justify-center cursor-pointer transition backdrop-blur-md"
+                                style={{
+                                  background: item.is_purchased ? '#10B981' : 'rgba(0,0,0,0.28)',
+                                  border: item.is_purchased ? '1px solid #10B981' : '1.5px solid rgba(255,255,255,0.65)',
+                                  color: '#fff',
+                                }}
+                                title={item.is_purchased ? 'Alınmadı olarak işaretle' : 'Alındı olarak işaretle'}
+                              >
+                                {item.is_purchased && <Check className="w-3.5 h-3.5" />}
+                              </button>
+                            </div>
+
+                            {/* Card Body */}
+                            <div className="p-3 flex-1 flex flex-col justify-between gap-2">
+                              <div className={`text-xs sm:text-[13px] font-semibold leading-snug line-clamp-2 ${item.is_purchased ? 'line-through opacity-65' : ''}`}>
+                                {item.title}
+                              </div>
+
+                              <div className="flex items-center justify-between gap-1.5 pt-0.5">
+                                <span
+                                  className="px-1.5 py-0.5 rounded-md text-[10px] font-mono-num shrink-0"
+                                  style={{ background: 'var(--surface-2)', color: 'var(--muted)' }}
+                                >
+                                  {formatQty(item.quantity_label)}
+                                </span>
+                                {item.is_purchased ? (
+                                  item.is_gift ? (
+                                    <span className="text-[10px] font-semibold flex items-center gap-1" style={{ color: '#A78BFA' }}>
+                                      <Gift className="w-3 h-3" /> Hediye
+                                    </span>
+                                  ) : item.purchased_price_try != null ? (
+                                    <span className="text-[11px] font-bold font-mono-num" style={{ color: '#10B981' }}>
+                                      ✓ {fmtTry(item.purchased_price_try)}
+                                    </span>
+                                  ) : (
+                                    <span className="text-[10px] font-semibold" style={{ color: '#10B981' }}>✓ Alındı</span>
+                                  )
+                                ) : prev.count > 0 ? (
+                                  <span className="text-[10px] font-semibold truncate" style={{ color: 'var(--accent)' }}>
+                                    {!coverUrl && prev.price > 0 ? `${fmtTry(prev.price)} · ` : ''}{prev.count} aday
+                                  </span>
+                                ) : (
+                                  <span className="text-[10px] group-hover:underline" style={{ color: 'var(--muted)' }}>
+                                    Aday ekle +
+                                  </span>
+                                )}
+                              </div>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </section>
+                ) : (
                 <div key={subName} className="glass-card rounded-3xl overflow-hidden" style={{ border: '1px solid var(--border)' }}>
                   <div
                     className="px-4 py-2.5 flex items-center justify-between text-xs font-bold"
@@ -839,6 +1098,9 @@ export const CeyizHub: React.FC<CeyizHubProps> = ({
                     {items.map((item) => {
                       const pm = PRIORITY_META[item.priority];
                       const prev = bestCandidatePreview(item);
+                      const coverUrl = bestCandidateCover(item);
+                      const vis = getItemVisual(item.title, item.sub_category);
+                      const VIcon = vis.Icon;
                       return (
                         <div
                           key={item.id}
@@ -859,6 +1121,17 @@ export const CeyizHub: React.FC<CeyizHubProps> = ({
                             {item.is_purchased && <Check className="w-3.5 h-3.5" />}
                           </button>
 
+                          <div
+                            className="w-9 h-9 rounded-xl overflow-hidden shrink-0 flex items-center justify-center"
+                            style={{ background: vis.tint, color: vis.fg }}
+                          >
+                            {coverUrl ? (
+                              <img src={coverUrl} alt={item.title} className="w-full h-full object-cover" referrerPolicy="no-referrer" />
+                            ) : (
+                              <VIcon className="w-4 h-4" />
+                            )}
+                          </div>
+
                           <div className="min-w-0 flex-1">
                             <div className="flex flex-wrap items-center gap-1.5">
                               <span
@@ -870,7 +1143,7 @@ export const CeyizHub: React.FC<CeyizHubProps> = ({
                                 className="px-1.5 py-0.5 rounded text-[10px] font-mono-num"
                                 style={{ background: 'var(--surface-2)', color: 'var(--muted)' }}
                               >
-                                {item.quantity_label}
+                                {formatQty(item.quantity_label)}
                               </span>
                               <span
                                 className="px-2 py-0.5 rounded-full text-[10px] font-semibold"
@@ -914,6 +1187,7 @@ export const CeyizHub: React.FC<CeyizHubProps> = ({
                     })}
                   </div>
                 </div>
+                )
               ))}
             </div>
           )}
@@ -1144,7 +1418,7 @@ export const CeyizHub: React.FC<CeyizHubProps> = ({
                   </div>
                   <h3 className="text-sm sm:text-base font-bold mt-1">{selectedItem.title}</h3>
                   <div className="text-[11px]" style={{ color: 'var(--muted)' }}>
-                    Adet: {selectedItem.quantity_label}
+                    Adet: {formatQty(selectedItem.quantity_label)}
                     {selectedItem.estimated_budget_try ? ` · Tahmini: ${fmtTry(selectedItem.estimated_budget_try)}` : ''}
                   </div>
                 </div>
