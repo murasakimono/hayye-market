@@ -5,7 +5,11 @@ export type ThemeId =
   | 'arctic-frost'
   | 'midnight-botanical'
   | 'rose-anthracite'
-  | 'oled-pitch';
+  | 'oled-pitch'
+  | 'blue-lily'
+  | 'blush-lily'
+  | 'pastel-kittens'
+  | 'kitten-notebook';
 
 export interface ThemeDef {
   id: ThemeId;
@@ -64,6 +68,34 @@ export const THEMES: ThemeDef[] = [
     subtitle: 'Gerçek #000000 ekran & zümrüt aksan',
     isLight: false,
     swatch: ['#000000', '#10B981', '#27272A'],
+  },
+  {
+    id: 'blue-lily',
+    name: 'Mavi Zambak',
+    subtitle: 'Sulu boya krem kağıt & ferah mavi zambaklar',
+    isLight: true,
+    swatch: ['#F7F3EC', '#3B6EA5', '#93B7D9'],
+  },
+  {
+    id: 'blush-lily',
+    name: 'Pembe Zambak',
+    subtitle: 'Ferah parşömen, pembe zambak & kelebek',
+    isLight: true,
+    swatch: ['#F8F3EF', '#C86684', '#E5B8C4'],
+  },
+  {
+    id: 'pastel-kittens',
+    name: 'Fiyonk & Kedi',
+    subtitle: 'Pastel pembe çerçeve, lale & tatlı kediler',
+    isLight: true,
+    swatch: ['#FAF5F2', '#D97B93', '#F2C6D0'],
+  },
+  {
+    id: 'kitten-notebook',
+    name: 'Çizgili Defter',
+    subtitle: 'Sıcak çizgili defter, bordo yıldız & kediler',
+    isLight: true,
+    swatch: ['#FAF6EC', '#9E2A3B', '#D6C7B2'],
   },
 ];
 

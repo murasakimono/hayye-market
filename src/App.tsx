@@ -1089,6 +1089,7 @@ export default function App() {
         <div className="hayye-orb hayye-orb-1" />
         <div className="hayye-orb hayye-orb-2" />
         <div className="hayye-orb hayye-orb-3" />
+        <div className="hayye-theme-art" aria-hidden="true" />
       </div>
       <div className="hayye-grain" aria-hidden="true" />
 

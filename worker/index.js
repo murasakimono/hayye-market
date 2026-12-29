@@ -22,7 +22,7 @@ import { handleAuthedV109Routes } from "./v10_9.js";
 import { handlePublicV110Routes, handleAuthedV110Routes } from "./v11_0.js";
 import { handleCeyizRoutes } from "./ceyiz.js";
 
-const VERSION = "11.1.0";
+const VERSION = "11.2.0";
 
 // #2.3 D1 tabanlı başarısız giriş deneme sınırı (sadece yanlış şifre sayılır, doğru girişte sıfırlanır)
 async function isLoginBlocked(db, ip) {

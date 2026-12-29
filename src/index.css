@@ -135,6 +135,83 @@
   --orb-3: rgba(139, 92, 246, 0.06);
 }
 
+/* v11.2.0: Ferah Çiçekli & Defter Temaları */
+[data-theme="blue-lily"] {
+  --bg: #F6F2EA;
+  --surface: rgba(255, 253, 249, 0.84);
+  --surface-solid: #FFFDF9;
+  --surface-2: rgba(59, 110, 165, 0.07);
+  --ink: #1B2838;
+  --muted: #5F7084;
+  --accent: #3B6EA5;
+  --accent-ink: #FFFFFF;
+  --accent-2: #6B9AC4;
+  --danger: #D9465F;
+  --border: rgba(59, 110, 165, 0.14);
+  --border-strong: rgba(59, 110, 165, 0.28);
+  --glass: rgba(255, 253, 249, 0.86);
+  --orb-1: transparent;
+  --orb-2: transparent;
+  --orb-3: transparent;
+}
+
+[data-theme="blush-lily"] {
+  --bg: #F7F2EE;
+  --surface: rgba(255, 252, 253, 0.85);
+  --surface-solid: #FFFCFD;
+  --surface-2: rgba(200, 102, 132, 0.07);
+  --ink: #2A1D23;
+  --muted: #7C636E;
+  --accent: #C86684;
+  --accent-ink: #FFFFFF;
+  --accent-2: #D98FA4;
+  --danger: #DC3C5C;
+  --border: rgba(200, 102, 132, 0.15);
+  --border-strong: rgba(200, 102, 132, 0.30);
+  --glass: rgba(255, 251, 252, 0.88);
+  --orb-1: transparent;
+  --orb-2: transparent;
+  --orb-3: transparent;
+}
+
+[data-theme="pastel-kittens"] {
+  --bg: #FAF4F1;
+  --surface: rgba(255, 253, 252, 0.85);
+  --surface-solid: #FFFDFC;
+  --surface-2: rgba(217, 123, 147, 0.08);
+  --ink: #2B2024;
+  --muted: #806A72;
+  --accent: #D46C88;
+  --accent-ink: #FFFFFF;
+  --accent-2: #E89FB2;
+  --danger: #DC3C5C;
+  --border: rgba(212, 108, 136, 0.16);
+  --border-strong: rgba(212, 108, 136, 0.30);
+  --glass: rgba(255, 252, 251, 0.88);
+  --orb-1: transparent;
+  --orb-2: transparent;
+  --orb-3: transparent;
+}
+
+[data-theme="kitten-notebook"] {
+  --bg: #FAF6EC;
+  --surface: rgba(255, 253, 248, 0.88);
+  --surface-solid: #FFFDF8;
+  --surface-2: rgba(158, 42, 59, 0.065);
+  --ink: #261E19;
+  --muted: #7A6E63;
+  --accent: #9E2A3B;
+  --accent-ink: #FFFFFF;
+  --accent-2: #C25967;
+  --danger: #C82333;
+  --border: rgba(120, 100, 80, 0.15);
+  --border-strong: rgba(120, 100, 80, 0.28);
+  --glass: rgba(255, 252, 245, 0.90);
+  --orb-1: transparent;
+  --orb-2: transparent;
+  --orb-3: transparent;
+}
+
 /* A2: Sayfa altı güvenli boşluk — Monogram ve alt dock son kartları asla kapatmasın */
 main {
   padding-bottom: calc(120px + env(safe-area-inset-bottom, 0px)) !important;
@@ -237,6 +314,128 @@ main {
 @keyframes hayye-drift-3 {
   0% { transform: translate3d(-6%, 4%, 0) scale(0.92); }
   100% { transform: translate3d(8%, -6%, 0) scale(1.08); }
+}
+
+.hayye-theme-art {
+  display: none;
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+}
+
+/* Ferah açık temalarda bulanık karanlık orb parlamasını kapat */
+[data-theme="blue-lily"] .hayye-orb,
+[data-theme="blush-lily"] .hayye-orb,
+[data-theme="pastel-kittens"] .hayye-orb,
+[data-theme="kitten-notebook"] .hayye-orb {
+  display: none;
+}
+
+/* Yumuşak kağıt gölgesi — açık & çiçekli temalarda ferah derinlik */
+[data-theme="atelier-ivory"] .glass-card,
+[data-theme="blue-lily"] .glass-card,
+[data-theme="blush-lily"] .glass-card,
+[data-theme="pastel-kittens"] .glass-card,
+[data-theme="kitten-notebook"] .glass-card {
+  box-shadow: 0 12px 32px -16px rgba(35, 28, 22, 0.14), inset 0 1px 0 rgba(255, 255, 255, 0.88);
+}
+
+[data-theme="blue-lily"] .hayye-grain,
+[data-theme="blush-lily"] .hayye-grain,
+[data-theme="pastel-kittens"] .hayye-grain,
+[data-theme="kitten-notebook"] .hayye-grain {
+  opacity: 0.015;
+}
+
+[data-theme="blue-lily"] .hayye-theme-art,
+[data-theme="blush-lily"] .hayye-theme-art,
+[data-theme="pastel-kittens"] .hayye-theme-art {
+  display: block;
+}
+
+@media (max-width: 768px) {
+  [data-theme="blue-lily"] .hayye-theme-art {
+    background: url('/themes/blue-lily.jpg') center / cover no-repeat;
+    opacity: 0.92;
+  }
+  [data-theme="blush-lily"] .hayye-theme-art {
+    background: url('/themes/blush-lily.jpg') center / cover no-repeat;
+    opacity: 0.92;
+  }
+  [data-theme="pastel-kittens"] .hayye-theme-art {
+    background: url('/themes/pastel-kittens.jpg') center / cover no-repeat;
+    opacity: 0.92;
+  }
+  [data-theme="kitten-notebook"] .hayye-theme-art {
+    display: block;
+    background: url('/themes/kitten-notebook.jpg') center / cover no-repeat;
+    opacity: 0.92;
+  }
+}
+
+@media (min-width: 769px) {
+  [data-theme="blue-lily"] .hayye-theme-art::before,
+  [data-theme="blue-lily"] .hayye-theme-art::after,
+  [data-theme="blush-lily"] .hayye-theme-art::before,
+  [data-theme="blush-lily"] .hayye-theme-art::after,
+  [data-theme="pastel-kittens"] .hayye-theme-art::before,
+  [data-theme="pastel-kittens"] .hayye-theme-art::after {
+    content: '';
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    width: min(460px, 34vw);
+    background-size: cover;
+    background-repeat: no-repeat;
+    opacity: 0.92;
+  }
+  [data-theme="blue-lily"] .hayye-theme-art::before,
+  [data-theme="blush-lily"] .hayye-theme-art::before,
+  [data-theme="pastel-kittens"] .hayye-theme-art::before {
+    left: 0;
+    background-position: left center;
+    -webkit-mask-image: linear-gradient(to right, rgba(0, 0, 0, 0.94) 52%, transparent 100%);
+    mask-image: linear-gradient(to right, rgba(0, 0, 0, 0.94) 52%, transparent 100%);
+  }
+  [data-theme="blue-lily"] .hayye-theme-art::after,
+  [data-theme="blush-lily"] .hayye-theme-art::after,
+  [data-theme="pastel-kittens"] .hayye-theme-art::after {
+    right: 0;
+    background-position: right center;
+    -webkit-mask-image: linear-gradient(to left, rgba(0, 0, 0, 0.94) 52%, transparent 100%);
+    mask-image: linear-gradient(to left, rgba(0, 0, 0, 0.94) 52%, transparent 100%);
+  }
+  [data-theme="blue-lily"] .hayye-theme-art::before,
+  [data-theme="blue-lily"] .hayye-theme-art::after {
+    background-image: url('/themes/blue-lily.jpg');
+  }
+  [data-theme="blush-lily"] .hayye-theme-art::before,
+  [data-theme="blush-lily"] .hayye-theme-art::after {
+    background-image: url('/themes/blush-lily.jpg');
+  }
+  [data-theme="pastel-kittens"] .hayye-theme-art::before,
+  [data-theme="pastel-kittens"] .hayye-theme-art::after {
+    background-image: url('/themes/pastel-kittens.jpg');
+  }
+
+  [data-theme="kitten-notebook"] .hayye-theme-art {
+    display: block;
+    background-image:
+      linear-gradient(to right, transparent 47px, rgba(190, 120, 125, 0.22) 47px, rgba(190, 120, 125, 0.22) 48px, transparent 48px),
+      repeating-linear-gradient(to bottom, transparent 0px, transparent 31px, rgba(162, 146, 122, 0.22) 31px, rgba(162, 146, 122, 0.22) 32px);
+  }
+  [data-theme="kitten-notebook"] .hayye-theme-art::after {
+    content: '';
+    position: absolute;
+    left: 0;
+    bottom: 0;
+    width: min(360px, 42vw);
+    height: min(480px, 55vh);
+    background: url('/themes/kitten-notebook.jpg') left bottom / cover no-repeat;
+    opacity: 0.9;
+    -webkit-mask-image: linear-gradient(to top right, rgba(0, 0, 0, 0.95) 48%, transparent 88%);
+    mask-image: linear-gradient(to top right, rgba(0, 0, 0, 0.95) 48%, transparent 88%);
+  }
 }
 
 /* Tactile Film Grain Overlay */
