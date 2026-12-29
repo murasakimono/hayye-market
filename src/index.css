@@ -224,12 +224,22 @@ main {
   }
   body {
     font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif;
-    background-color: var(--bg);
-    color: var(--ink);
     margin: 0;
     transition: background-color 0.45s ease, color 0.35s ease;
     -webkit-tap-highlight-color: transparent;
   }
+}
+
+/* Outside @layer so no Tailwind utility class can ever override theme bg/text */
+html,
+body {
+  background-color: var(--bg);
+  color: var(--ink);
+}
+
+::selection {
+  background: color-mix(in srgb, var(--accent) 26%, transparent);
+  color: var(--ink);
 }
 
 @layer utilities {
@@ -337,105 +347,62 @@ main {
 [data-theme="blush-lily"] .glass-card,
 [data-theme="pastel-kittens"] .glass-card,
 [data-theme="kitten-notebook"] .glass-card {
-  box-shadow: 0 12px 32px -16px rgba(35, 28, 22, 0.14), inset 0 1px 0 rgba(255, 255, 255, 0.88);
+  background: rgba(255, 253, 250, 0.88);
+  box-shadow: 0 10px 28px -16px rgba(35, 28, 22, 0.14), inset 0 1px 0 rgba(255, 255, 255, 0.92);
+}
+
+[data-theme="atelier-ivory"] .glass-panel,
+[data-theme="blue-lily"] .glass-panel,
+[data-theme="blush-lily"] .glass-panel,
+[data-theme="pastel-kittens"] .glass-panel,
+[data-theme="kitten-notebook"] .glass-panel {
+  background: rgba(255, 253, 250, 0.90);
+  box-shadow: 0 14px 36px -18px rgba(35, 28, 22, 0.18), inset 0 1px 0 rgba(255, 255, 255, 0.92);
 }
 
 [data-theme="blue-lily"] .hayye-grain,
 [data-theme="blush-lily"] .hayye-grain,
 [data-theme="pastel-kittens"] .hayye-grain,
 [data-theme="kitten-notebook"] .hayye-grain {
-  opacity: 0.015;
+  opacity: 0.012;
 }
 
+/* Tam ekran kesintisiz sulu boya zemin + orta okunurluk tülü */
 [data-theme="blue-lily"] .hayye-theme-art,
 [data-theme="blush-lily"] .hayye-theme-art,
-[data-theme="pastel-kittens"] .hayye-theme-art {
+[data-theme="pastel-kittens"] .hayye-theme-art,
+[data-theme="kitten-notebook"] .hayye-theme-art {
   display: block;
 }
 
-@media (max-width: 768px) {
-  [data-theme="blue-lily"] .hayye-theme-art {
-    background: url('/themes/blue-lily.jpg') center / cover no-repeat;
-    opacity: 0.92;
-  }
-  [data-theme="blush-lily"] .hayye-theme-art {
-    background: url('/themes/blush-lily.jpg') center / cover no-repeat;
-    opacity: 0.92;
-  }
-  [data-theme="pastel-kittens"] .hayye-theme-art {
-    background: url('/themes/pastel-kittens.jpg') center / cover no-repeat;
-    opacity: 0.92;
-  }
-  [data-theme="kitten-notebook"] .hayye-theme-art {
-    display: block;
-    background: url('/themes/kitten-notebook.jpg') center / cover no-repeat;
-    opacity: 0.92;
-  }
+[data-theme="blue-lily"] .hayye-theme-art {
+  background: url('/themes/blue-lily.jpg') center / cover no-repeat;
 }
 
-@media (min-width: 769px) {
-  [data-theme="blue-lily"] .hayye-theme-art::before,
-  [data-theme="blue-lily"] .hayye-theme-art::after,
-  [data-theme="blush-lily"] .hayye-theme-art::before,
-  [data-theme="blush-lily"] .hayye-theme-art::after,
-  [data-theme="pastel-kittens"] .hayye-theme-art::before,
-  [data-theme="pastel-kittens"] .hayye-theme-art::after {
-    content: '';
-    position: absolute;
-    top: 0;
-    bottom: 0;
-    width: min(460px, 34vw);
-    background-size: cover;
-    background-repeat: no-repeat;
-    opacity: 0.92;
-  }
-  [data-theme="blue-lily"] .hayye-theme-art::before,
-  [data-theme="blush-lily"] .hayye-theme-art::before,
-  [data-theme="pastel-kittens"] .hayye-theme-art::before {
-    left: 0;
-    background-position: left center;
-    -webkit-mask-image: linear-gradient(to right, rgba(0, 0, 0, 0.94) 52%, transparent 100%);
-    mask-image: linear-gradient(to right, rgba(0, 0, 0, 0.94) 52%, transparent 100%);
-  }
-  [data-theme="blue-lily"] .hayye-theme-art::after,
-  [data-theme="blush-lily"] .hayye-theme-art::after,
-  [data-theme="pastel-kittens"] .hayye-theme-art::after {
-    right: 0;
-    background-position: right center;
-    -webkit-mask-image: linear-gradient(to left, rgba(0, 0, 0, 0.94) 52%, transparent 100%);
-    mask-image: linear-gradient(to left, rgba(0, 0, 0, 0.94) 52%, transparent 100%);
-  }
-  [data-theme="blue-lily"] .hayye-theme-art::before,
-  [data-theme="blue-lily"] .hayye-theme-art::after {
-    background-image: url('/themes/blue-lily.jpg');
-  }
-  [data-theme="blush-lily"] .hayye-theme-art::before,
-  [data-theme="blush-lily"] .hayye-theme-art::after {
-    background-image: url('/themes/blush-lily.jpg');
-  }
-  [data-theme="pastel-kittens"] .hayye-theme-art::before,
-  [data-theme="pastel-kittens"] .hayye-theme-art::after {
-    background-image: url('/themes/pastel-kittens.jpg');
-  }
+[data-theme="blush-lily"] .hayye-theme-art {
+  background: url('/themes/blush-lily.jpg') center / cover no-repeat;
+}
 
-  [data-theme="kitten-notebook"] .hayye-theme-art {
-    display: block;
-    background-image:
-      linear-gradient(to right, transparent 47px, rgba(190, 120, 125, 0.22) 47px, rgba(190, 120, 125, 0.22) 48px, transparent 48px),
-      repeating-linear-gradient(to bottom, transparent 0px, transparent 31px, rgba(162, 146, 122, 0.22) 31px, rgba(162, 146, 122, 0.22) 32px);
-  }
-  [data-theme="kitten-notebook"] .hayye-theme-art::after {
-    content: '';
-    position: absolute;
-    left: 0;
-    bottom: 0;
-    width: min(360px, 42vw);
-    height: min(480px, 55vh);
-    background: url('/themes/kitten-notebook.jpg') left bottom / cover no-repeat;
-    opacity: 0.9;
-    -webkit-mask-image: linear-gradient(to top right, rgba(0, 0, 0, 0.95) 48%, transparent 88%);
-    mask-image: linear-gradient(to top right, rgba(0, 0, 0, 0.95) 48%, transparent 88%);
-  }
+[data-theme="pastel-kittens"] .hayye-theme-art {
+  background: url('/themes/pastel-kittens.jpg') center / cover no-repeat;
+}
+
+[data-theme="kitten-notebook"] .hayye-theme-art {
+  background:
+    linear-gradient(to right, transparent 47px, rgba(190, 120, 125, 0.18) 47px, rgba(190, 120, 125, 0.18) 48px, transparent 48px),
+    repeating-linear-gradient(to bottom, transparent 0px, transparent 31px, rgba(162, 146, 122, 0.16) 31px, rgba(162, 146, 122, 0.16) 32px),
+    url('/themes/kitten-notebook.jpg') center / cover no-repeat;
+}
+
+[data-theme="blue-lily"] .hayye-theme-art::after,
+[data-theme="blush-lily"] .hayye-theme-art::after,
+[data-theme="pastel-kittens"] .hayye-theme-art::after,
+[data-theme="kitten-notebook"] .hayye-theme-art::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(ellipse 68% 72% at 50% 50%, color-mix(in srgb, var(--bg) 70%, transparent) 0%, transparent 100%);
+  pointer-events: none;
 }
 
 /* Tactile Film Grain Overlay */

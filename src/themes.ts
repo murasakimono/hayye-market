@@ -85,10 +85,10 @@ export const THEMES: ThemeDef[] = [
   },
   {
     id: 'pastel-kittens',
-    name: 'Fiyonk & Kedi',
-    subtitle: 'Pastel pembe çerçeve, lale & tatlı kediler',
+    name: 'Pati & Çiçek',
+    subtitle: 'Pastel pembe lale, fiyonk & sulu boya kediler',
     isLight: true,
-    swatch: ['#FAF5F2', '#D97B93', '#F2C6D0'],
+    swatch: ['#FAF4F1', '#D46C88', '#E89FB2'],
   },
   {
     id: 'kitten-notebook',
@@ -101,5 +101,9 @@ export const THEMES: ThemeDef[] = [
 
 export function applyThemeToDom(themeId: string) {
   const valid = THEMES.some((t) => t.id === themeId) ? themeId : 'obsidian-aurora';
+  const def = THEMES.find((t) => t.id === valid);
   document.documentElement.setAttribute('data-theme', valid);
+  document.documentElement.classList.toggle('dark', !(def?.isLight));
+  const meta = document.querySelector('meta[name="theme-color"]');
+  if (meta && def) meta.setAttribute('content', def.swatch[0]);
 }
